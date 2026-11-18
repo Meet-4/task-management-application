@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+
+from app.api.router import api_router
+from app.core.config import Settings, get_settings
+from app.core.logging import configure_logging
+from app.db.session import create_db_engine, create_session_factory
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    application_settings = settings or get_settings()
+    configure_logging(application_settings.log_level)
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        engine = create_db_engine(application_settings)
+        application.state.db_engine = engine
+        application.state.db_session_factory = create_session_factory(engine)
+
+        try:
+            yield
+        finally:
+            await engine.dispose()
+
+    docs_url = "/docs" if application_settings.api_docs_enabled else None
+    redoc_url = "/redoc" if application_settings.api_docs_enabled else None
+    openapi_url = "/openapi.json" if application_settings.api_docs_enabled else None
+
+    application = FastAPI(
+        title=application_settings.app_name,
+        version="0.1.0",
+        description="REST API for securely managing personal tasks.",
+        docs_url=docs_url,
+        redoc_url=redoc_url,
+        openapi_url=openapi_url,
+        lifespan=lifespan,
+    )
+    application.state.settings = application_settings
+
+    if application_settings.cors_origins:
+        application.add_middleware(
+            CORSMiddleware,
+            allow_origins=application_settings.cors_origins,
+            allow_credentials=True,
+            allow_methods=["DELETE", "GET", "OPTIONS", "PATCH", "POST"],
+            allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "X-Request-ID"],
+        )
+
+    application.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=application_settings.trusted_hosts,
+    )
+    application.include_router(api_router)
+
+    return application
+
+
+app = create_app()

@@ -1,0 +1,63 @@
+name: task-management
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-task_management}
+      POSTGRES_USER: ${POSTGRES_USER:-task_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env file}
+      POSTGRES_INITDB_ARGS: --data-checksums --encoding=UTF8
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    stop_grace_period: 30s
+    shm_size: 128mb
+
+  api:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      TASK_API_ENVIRONMENT: local
+      TASK_API_DEBUG: "false"
+      TASK_API_LOG_LEVEL: INFO
+      TASK_API_API_DOCS_ENABLED: "true"
+      TASK_API_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-task_app}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env file}@postgres:5432/${POSTGRES_DB:-task_management}
+      TASK_API_CORS_ORIGINS: '["http://localhost:5173","http://127.0.0.1:5173"]'
+      TASK_API_TRUSTED_HOSTS: '["localhost","127.0.0.1","api"]'
+      TASK_API_JWT_SECRET_KEY: ${TASK_API_JWT_SECRET_KEY:?Set TASK_API_JWT_SECRET_KEY in the root .env file}
+      TASK_API_COOKIE_SECURE: "false"
+      TASK_API_COOKIE_SAMESITE: lax
+    ports:
+      - "127.0.0.1:${TASK_API_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=2)
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    stop_grace_period: 30s
+
+volumes:
+  postgres_data:
+    name: task-management-postgres-data
