@@ -4,7 +4,8 @@ FastAPI service for the Task Management application.
 
 ## Local development
 
-1. Copy `.env.example` to `.env` and replace the development secrets.
+1. Copy `.env.example` to `.env` and replace the development secrets. The database
+   credentials in its URL must match the PostgreSQL credentials in the root `.env`.
 2. Create a Python 3.12, 3.13, or 3.14 virtual environment.
 3. Install the package with its development dependencies:
 
@@ -12,9 +13,10 @@ FastAPI service for the Task Management application.
    python -m pip install -e ".[dev]"
    ```
 
-4. Start PostgreSQL from the repository root, then run:
+4. Start PostgreSQL from the repository root, apply the schema, then run the API:
 
    ```shell
+   alembic upgrade head
    uvicorn app.main:app --reload
    ```
 
@@ -25,3 +27,61 @@ non-production environments when `TASK_API_API_DOCS_ENABLED` is enabled.
 All backend environment variables use the `TASK_API_` prefix. Run
 `pip-audit --skip-editable` after installing development dependencies to scan
 all third-party packages in the resolved environment.
+
+## Database schema
+
+The SQLAlchemy model layer contains three related tables:
+
+- `users` stores normalized account identities and password hashes.
+- `tasks` belongs to a user, uses database-backed status and priority enums, and includes
+  a version counter for optimistic updates.
+- `auth_sessions` belongs to a user and stores hashed refresh tokens plus rotation,
+  expiration, and revocation state.
+
+User foreign keys use `ON DELETE CASCADE`. Constraints enforce normalized values and
+valid timestamp/token state, while owner, status, due-date, session-family, and expiration
+indexes support expected API access patterns.
+
+## Alembic migrations
+
+Alembic reads `TASK_API_DATABASE_URL` through the application settings layer; credentials
+are never stored in `alembic.ini`. Run migration commands from this directory:
+
+```shell
+alembic upgrade head
+alembic current
+alembic history
+```
+
+For a model change, generate and inspect a candidate revision before applying it:
+
+```shell
+alembic revision --autogenerate -m "describe the schema change"
+alembic check
+alembic upgrade head
+```
+
+Autogeneration is a starting point, not a substitute for reviewing upgrade and downgrade
+operations. Apply migrations as a release step before starting a newly deployed API. From
+the repository root, the equivalent container command is:
+
+```shell
+docker compose run --rm api alembic upgrade head
+```
+
+## Migration integration tests
+
+Migration tests upgrade, inspect, downgrade, and re-upgrade their target database. They
+refuse a URL unless its database name ends in `_test`. Create a dedicated database and set
+the explicit test URL before running them:
+
+```powershell
+docker compose exec postgres createdb -U task_app task_management_test
+$env:TASK_API_TEST_DATABASE_URL = "postgresql+asyncpg://task_app:replace-with-a-long-random-local-password@localhost:5432/task_management_test"
+Set-Location backend
+pytest -m integration
+```
+
+Replace the sample credentials with the values in the root `.env` and URL-encode special
+characters in the password. Never use a development, staging, or production database for
+this test.

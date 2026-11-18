@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from sqlalchemy import Boolean, CheckConstraint, String, UniqueConstraint, text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+
+if TYPE_CHECKING:
+    from app.models.auth_session import AuthSession
+    from app.models.task import Task
+
+
+class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        UniqueConstraint("email"),
+        CheckConstraint(
+            "email = lower(btrim(email))",
+            name="normalized_email",
+        ),
+        CheckConstraint(
+            "char_length(email) BETWEEN 3 AND 320",
+            name="email_length",
+        ),
+        CheckConstraint(
+            "display_name = btrim(display_name)",
+            name="trimmed_display_name",
+        ),
+        CheckConstraint(
+            "char_length(display_name) BETWEEN 1 AND 100",
+            name="display_name_length",
+        ),
+        CheckConstraint(
+            "char_length(password_hash) BETWEEN 20 AND 255",
+            name="password_hash_length",
+        ),
+    )
+
+    email: Mapped[str] = mapped_column(String(320), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=text("true"),
+    )
+
+    tasks: Mapped[list[Task]] = relationship(
+        back_populates="owner",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy="raise",
+    )
+    auth_sessions: Mapped[list[AuthSession]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy="raise",
+    )
+
+    __mapper_args__ = {"eager_defaults": True}  # noqa: RUF012

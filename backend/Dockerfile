@@ -14,6 +14,9 @@ COPY app ./app
 
 RUN pip install --no-cache-dir .
 
+COPY alembic.ini ./
+COPY migrations ./migrations
+
 USER app
 
 EXPOSE 8000

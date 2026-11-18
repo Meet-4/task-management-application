@@ -45,8 +45,12 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_security_configuration(self) -> Self:
-        if not self.database_url.startswith(("postgresql+asyncpg://", "postgresql://")):
-            raise ValueError("DATABASE_URL must use PostgreSQL")
+        if self.database_url.startswith("postgresql://"):
+            self.database_url = self.database_url.replace(
+                "postgresql://", "postgresql+asyncpg://", 1
+            )
+        elif not self.database_url.startswith("postgresql+asyncpg://"):
+            raise ValueError("DATABASE_URL must use PostgreSQL with the asyncpg driver")
 
         if self.cookie_samesite == "none" and not self.cookie_secure:
             raise ValueError("SameSite=None cookies must also be secure")

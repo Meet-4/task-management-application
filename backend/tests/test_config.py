@@ -9,6 +9,17 @@ def test_rejects_non_postgresql_database_url() -> None:
         Settings(_env_file=None, database_url="sqlite+aiosqlite:///:memory:")
 
 
+def test_normalizes_plain_postgresql_provider_url_for_async_engine() -> None:
+    settings = Settings(
+        _env_file=None,
+        database_url="postgresql://app:secret@database:5432/task_management",
+    )
+
+    assert settings.database_url == (
+        "postgresql+asyncpg://app:secret@database:5432/task_management"
+    )
+
+
 def test_rejects_insecure_production_defaults() -> None:
     with pytest.raises(ValidationError, match="DATABASE_URL must be replaced"):
         Settings(_env_file=None, environment="production", cookie_secure=True)
