@@ -47,6 +47,26 @@ See [`../docs/API.md`](../docs/API.md) for the complete HTTP contract and produc
 checklist. Before public deployment, configure shared rate limiting for registration and
 login at a gateway or distributed store.
 
+## Task API
+
+Authenticated task routes are mounted at `/api/v1/tasks`:
+
+- `POST /api/v1/tasks` creates a task.
+- `GET /api/v1/tasks` returns the current user's filtered, sorted, paginated tasks.
+- `GET /api/v1/tasks/{task_id}` returns one owner-visible task.
+- `PATCH /api/v1/tasks/{task_id}` applies a partial update.
+- `DELETE /api/v1/tasks/{task_id}` removes a task.
+
+Every query and mutation is owner-scoped; another user's task identifier is reported as
+`404`, not `403`. Task representations include an opaque strong `etag`. Send that exact
+value in `If-Match` for `PATCH` and `DELETE`; missing, malformed, and stale validators return
+`428`, `400`, and `412`, respectively. Updates and deletes compare the owner, identifier, and
+version in one atomic PostgreSQL statement to prevent lost updates.
+
+The list route supports status, priority, due-date range, literal text search, pagination,
+and deterministic sorting. See [`../docs/API.md`](../docs/API.md) for the complete parameter
+and response contract.
+
 ## Database schema
 
 The SQLAlchemy model layer contains three related tables:

@@ -49,7 +49,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             allow_origins=application_settings.cors_origins,
             allow_credentials=True,
             allow_methods=["DELETE", "GET", "OPTIONS", "PATCH", "POST"],
-            allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "X-Request-ID"],
+            allow_headers=[
+                "Authorization",
+                "Content-Type",
+                "If-Match",
+                "X-CSRF-Token",
+                "X-Request-ID",
+            ],
+            expose_headers=["ETag", "Location"],
         )
 
     application.add_middleware(

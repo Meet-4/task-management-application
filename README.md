@@ -12,11 +12,11 @@ A production-quality full-stack task management application built with React, Fa
 
 ## Project status
 
-The repository foundation, database layer, and backend authentication API are in place. It
-includes a tested React frontend scaffold, FastAPI, SQLAlchemy models, reviewed Alembic
-migrations, JWT access tokens, rotating refresh sessions, and a Docker Compose PostgreSQL
-development environment. Task APIs and the frontend authentication experience are the next
-milestones.
+The repository foundation and backend API are in place. It includes a tested React frontend
+scaffold, FastAPI, SQLAlchemy models, reviewed Alembic migrations, JWT access tokens, rotating
+refresh sessions, owner-scoped task CRUD with filtering and optimistic concurrency, and a
+Docker Compose PostgreSQL development environment. The frontend authentication experience is
+the next milestone.
 
 ## Structure
 
@@ -73,8 +73,9 @@ The frontend is served at `http://127.0.0.1:5173`. The API is served at
 `http://127.0.0.1:8000`, with Swagger UI at `/docs`, ReDoc at `/redoc`, and
 liveness/readiness checks at `/health/live` and `/health/ready`.
 
-Authentication endpoints live under `/api/v1/auth`. See the [API guide](docs/API.md) for
-requests, responses, cookie rotation, CSRF handling, and production requirements.
+Authentication endpoints live under `/api/v1/auth`, and task endpoints live under
+`/api/v1/tasks`. See the [API guide](docs/API.md) for requests, responses, filtering,
+concurrency control, cookie rotation, CSRF handling, and production requirements.
 
 ## Database schema and migrations
 
@@ -152,5 +153,5 @@ data.
 - Production login and registration traffic requires a shared gateway or distributed rate
   limiter before public deployment.
 
-Task API usage, frontend integration, and deployment documentation will be expanded
-alongside the corresponding milestones.
+Frontend integration and deployment documentation will be expanded alongside the
+corresponding milestones.

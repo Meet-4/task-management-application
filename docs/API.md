@@ -73,6 +73,109 @@ without valid CSRF proof receive `403`.
 In production, both cookies are `Secure`; `task_refresh` remains HttpOnly. Token-bearing
 responses include `Cache-Control: no-store` and `Pragma: no-cache`.
 
+## Task endpoints
+
+All task routes require a live bearer access token and operate only on the authenticated
+user's rows.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/v1/tasks` | Create a task. |
+| `GET` | `/api/v1/tasks` | List, filter, sort, and paginate tasks. |
+| `GET` | `/api/v1/tasks/{task_id}` | Read one task. |
+| `PATCH` | `/api/v1/tasks/{task_id}` | Partially update a task at a known version. |
+| `DELETE` | `/api/v1/tasks/{task_id}` | Delete a task at a known version. |
+
+Create requests require a title. Description, status, priority, and due date are optional:
+
+```json
+{
+  "title": "Prepare release",
+  "description": "Verify the deployment checklist",
+  "status": "todo",
+  "priority": "high",
+  "due_at": "2027-01-15T09:30:00+05:30"
+}
+```
+
+Titles are trimmed and limited to 200 characters; descriptions are trimmed and limited to
+10,000 characters. Blank descriptions become `null`. Status is one of `todo`,
+`in_progress`, or `done`, and priority is one of `low`, `medium`, or `high`. Due dates must
+include a timezone offset and are returned in UTC. Defaults are `todo` and `medium`.
+
+A task representation includes its owner, version, timestamps, and an opaque strong entity
+tag:
+
+```json
+{
+  "id": "c700475d-8f0a-4f06-b7de-bb1754c131f7",
+  "owner_id": "d628a701-dc00-465f-b81a-cea73cf40a40",
+  "title": "Prepare release",
+  "description": "Verify the deployment checklist",
+  "status": "todo",
+  "priority": "high",
+  "due_at": "2027-01-15T04:00:00Z",
+  "version": 1,
+  "created_at": "2026-11-19T10:00:00Z",
+  "updated_at": "2026-11-19T10:00:00Z",
+  "etag": "\"task:c700475d-8f0a-4f06-b7de-bb1754c131f7:v1\""
+}
+```
+
+Create, detail, and successful update responses also return this value in the `ETag`
+header. The browser may read `ETag` and `Location` through CORS. List items carry their own
+`etag` so the dashboard can mutate them without an extra detail request.
+
+### Listing and filtering
+
+`GET /api/v1/tasks` accepts these query parameters:
+
+| Parameter | Values and behavior |
+| --- | --- |
+| `status` | `todo`, `in_progress`, or `done` |
+| `priority` | `low`, `medium`, or `high` |
+| `due_from` / `due_to` | Inclusive timezone-aware ISO 8601 bounds |
+| `search` | Case-insensitive literal search of title and description, 1-100 characters |
+| `page` | Positive page number; default `1` |
+| `page_size` | `1`-`100`; default `20` |
+| `sort_by` | `created_at`, `updated_at`, `due_at`, or `title`; default `updated_at` |
+| `sort_order` | `asc` or `desc`; default `desc` |
+
+Ordering is deterministic, and tasks without due dates sort after dated tasks in both
+directions. The response shape is:
+
+```json
+{
+  "items": [],
+  "total": 0,
+  "page": 1,
+  "page_size": 20,
+  "pages": 0
+}
+```
+
+### Safe updates and deletes
+
+`PATCH` accepts any non-empty subset of the create fields. `description` and `due_at` may be
+set to `null`; title, status, and priority may not. `PATCH` and `DELETE` require the exact
+single strong validator from the latest representation:
+
+```text
+If-Match: "task:c700475d-8f0a-4f06-b7de-bb1754c131f7:v1"
+```
+
+The validator is opaque: clients should store and replay the returned value instead of
+constructing or modifying it. Weak validators, wildcard validators, validator lists, and a
+validator belonging to another task are rejected. The API atomically compares the owner,
+task identifier, and version before writing, then increments the version on a successful
+update.
+
+- Missing `If-Match` returns `428 Precondition Required`.
+- Malformed or wrong-resource `If-Match` returns `400 Bad Request`.
+- A stale version returns `412 Precondition Failed` with the current `ETag` header.
+- Missing tasks and task IDs owned by another user both return `404 Not Found`.
+- A successful delete returns `204 No Content`.
+
 ## Error behavior
 
 - Registration returns `409` when the normalized email is already registered.
@@ -80,6 +183,7 @@ responses include `Cache-Control: no-store` and `Pragma: no-cache`.
   inactive account.
 - Missing, malformed, expired, revoked, or replayed sessions return a generic `401`.
 - Invalid CSRF proof returns `403`.
+- Task writes enforce the `If-Match` preconditions described above.
 - Request validation failures return FastAPI's structured `422` response.
 
 ## Production authentication checklist

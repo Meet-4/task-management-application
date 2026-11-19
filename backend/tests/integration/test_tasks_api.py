@@ -1,0 +1,636 @@
+from __future__ import annotations
+
+import asyncio
+import os
+from collections.abc import Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from threading import Barrier
+from typing import cast
+from unittest.mock import patch
+from uuid import UUID, uuid4
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from sqlalchemy import make_url, select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.core.config import Settings
+from app.main import create_app
+from app.models import Task
+
+TEST_DATABASE_ENV = "TASK_API_TEST_DATABASE_URL"
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+AUTH_PREFIX = "/api/v1/auth"
+TASKS_PATH = "/api/v1/tasks"
+VALID_PASSWORD = "correct horse battery staple"  # noqa: S105 - test fixture
+
+
+@dataclass(frozen=True, slots=True)
+class StoredTask:
+    id: UUID
+    owner_id: UUID
+    title: str
+    description: str | None
+    version: int
+
+
+def _require_test_database_url() -> str:
+    database_url = os.getenv(TEST_DATABASE_ENV)
+    if database_url is None:
+        pytest.skip(f"set {TEST_DATABASE_ENV} to run PostgreSQL task API tests")
+
+    parsed_url = make_url(database_url)
+    database_name = parsed_url.database or ""
+    if parsed_url.get_backend_name() != "postgresql":
+        pytest.fail(f"{TEST_DATABASE_ENV} must use PostgreSQL")
+    if not database_name.endswith("_test"):
+        pytest.fail(f"{TEST_DATABASE_ENV} database name must end with '_test'")
+    return database_url
+
+
+def _test_settings(database_url: str) -> Settings:
+    return Settings(
+        _env_file=None,
+        environment="test",
+        database_url=database_url,
+        jwt_secret_key="task-api-integration-signing-secret-with-more-than-32-characters",
+    )
+
+
+async def _truncate_user_data(database_url: str) -> None:
+    engine = create_async_engine(database_url)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(text("TRUNCATE TABLE users CASCADE"))
+    finally:
+        await engine.dispose()
+
+
+async def _stored_task(database_url: str, task_id: UUID) -> StoredTask | None:
+    engine = create_async_engine(database_url)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async with factory() as database_session:
+            task = await database_session.scalar(select(Task).where(Task.id == task_id))
+            if task is None:
+                return None
+            return StoredTask(
+                id=task.id,
+                owner_id=task.owner_id,
+                title=task.title,
+                description=task.description,
+                version=task.version,
+            )
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture(scope="module")
+def task_database_url() -> Iterator[str]:
+    database_url = _require_test_database_url()
+    alembic_config = Config(str(BACKEND_DIR / "alembic.ini"))
+    with patch.dict(os.environ, {"TASK_API_DATABASE_URL": database_url}):
+        command.upgrade(alembic_config, "head")
+    asyncio.run(_truncate_user_data(database_url))
+    yield database_url
+    asyncio.run(_truncate_user_data(database_url))
+
+
+@pytest.fixture(autouse=True)
+def isolated_task_rows(task_database_url: str) -> Iterator[None]:
+    asyncio.run(_truncate_user_data(task_database_url))
+    yield
+    asyncio.run(_truncate_user_data(task_database_url))
+
+
+@pytest.fixture
+def task_client(task_database_url: str) -> Iterator[TestClient]:
+    with TestClient(create_app(_test_settings(task_database_url))) as client:
+        yield client
+
+
+def _register(
+    client: TestClient,
+    *,
+    email: str = "task-owner@example.com",
+    display_name: str = "Task Owner",
+) -> tuple[str, UUID]:
+    response = client.post(
+        f"{AUTH_PREFIX}/register",
+        json={"email": email, "display_name": display_name, "password": VALID_PASSWORD},
+    )
+    assert response.status_code == 201, response.text
+    body = cast(dict[str, object], response.json())
+    user = cast(dict[str, object], body["user"])
+    return str(body["access_token"]), UUID(str(user["id"]))
+
+
+def _headers(access_token: str, *, if_match: str | None = None) -> dict[str, str]:
+    headers = {"Authorization": f"Bearer {access_token}"}
+    if if_match is not None:
+        headers["If-Match"] = if_match
+    return headers
+
+
+def _task_etag(task_id: object, version: int) -> str:
+    return f'"task:{task_id}:v{version}"'
+
+
+def _create_task(
+    client: TestClient,
+    access_token: str,
+    *,
+    title: str = "Example task",
+    description: str | None = None,
+    status_value: str | None = None,
+    priority: str | None = None,
+    due_at: str | None = None,
+) -> tuple[dict[str, object], str]:
+    request: dict[str, object] = {"title": title}
+    if description is not None:
+        request["description"] = description
+    if status_value is not None:
+        request["status"] = status_value
+    if priority is not None:
+        request["priority"] = priority
+    if due_at is not None:
+        request["due_at"] = due_at
+
+    response = client.post(TASKS_PATH, headers=_headers(access_token), json=request)
+    assert response.status_code == 201, response.text
+    body = cast(dict[str, object], response.json())
+    etag = response.headers["etag"]
+    assert body["etag"] == etag
+    assert etag == _task_etag(body["id"], int(str(body["version"])))
+    return body, etag
+
+
+def _list_payload(
+    client: TestClient,
+    access_token: str,
+    *,
+    params: Mapping[str, str | int] | None = None,
+) -> dict[str, object]:
+    response = client.get(TASKS_PATH, headers=_headers(access_token), params=params)
+    assert response.status_code == 200, response.text
+    body = cast(dict[str, object], response.json())
+    for item in cast(list[dict[str, object]], body["items"]):
+        assert item["etag"] == _task_etag(item["id"], int(str(item["version"])))
+    return body
+
+
+@pytest.mark.integration
+def test_task_routes_require_a_live_bearer_session(task_client: TestClient) -> None:
+    task_id = uuid4()
+    assert task_client.get(TASKS_PATH).status_code == 401
+    assert task_client.post(TASKS_PATH, json={"title": "No auth"}).status_code == 401
+    assert task_client.get(f"{TASKS_PATH}/{task_id}").status_code == 401
+    assert (
+        task_client.patch(f"{TASKS_PATH}/{task_id}", json={"title": "No auth"}).status_code == 401
+    )
+    assert task_client.delete(f"{TASKS_PATH}/{task_id}").status_code == 401
+
+
+@pytest.mark.integration
+def test_create_normalizes_fields_applies_defaults_and_persists_owner(
+    task_client: TestClient,
+    task_database_url: str,
+) -> None:
+    access_token, owner_id = _register(task_client)
+    body, etag = _create_task(
+        task_client,
+        access_token,
+        title="  Prepare release  ",
+        description="  Verify the deployment checklist.  ",
+        due_at="2027-01-15T09:30:00+05:30",
+    )
+
+    assert body["title"] == "Prepare release"
+    assert body["description"] == "Verify the deployment checklist."
+    assert body["status"] == "todo"
+    assert body["priority"] == "medium"
+    assert body["version"] == 1
+    assert UUID(str(body["owner_id"])) == owner_id
+    due_at = datetime.fromisoformat(str(body["due_at"]))
+    assert due_at.tzinfo is not None
+    assert due_at.utcoffset() is not None
+    assert due_at.isoformat() == "2027-01-15T04:00:00+00:00"
+    assert etag == _task_etag(body["id"], 1)
+
+    stored = asyncio.run(_stored_task(task_database_url, UUID(str(body["id"]))))
+    assert stored is not None
+    assert stored.owner_id == owner_id
+    assert stored.title == "Prepare release"
+    assert stored.description == "Verify the deployment checklist."
+
+
+@pytest.mark.integration
+def test_create_and_filter_validation_rejects_invalid_values(task_client: TestClient) -> None:
+    access_token, _ = _register(task_client)
+    invalid_payloads = (
+        {"title": "   "},
+        {"title": "x" * 201},
+        {"title": "Valid", "description": "x" * 10001},
+        {"title": "Valid", "status": "unknown"},
+        {"title": "Valid", "priority": "urgent"},
+        {"title": "Valid", "due_at": "2027-01-15T09:30:00"},
+    )
+    for payload in invalid_payloads:
+        response = task_client.post(TASKS_PATH, headers=_headers(access_token), json=payload)
+        assert response.status_code == 422, response.text
+
+    invalid_queries: tuple[dict[str, str | int], ...] = (
+        {"page": 0},
+        {"page_size": 101},
+        {"status": "unknown"},
+        {"sort_by": "priority"},
+        {"due_from": "2027-01-15T09:30:00"},
+        {
+            "due_from": "2027-02-01T00:00:00Z",
+            "due_to": "2027-01-01T00:00:00Z",
+        },
+    )
+    for params in invalid_queries:
+        response = task_client.get(TASKS_PATH, headers=_headers(access_token), params=params)
+        assert response.status_code == 422, response.text
+
+
+@pytest.mark.integration
+def test_list_supports_pagination_filters_literal_search_and_sorting(
+    task_client: TestClient,
+) -> None:
+    access_token, _ = _register(task_client)
+    tasks = (
+        {
+            "title": "Alpha 100% review",
+            "description": "literal_value",
+            "status_value": "todo",
+            "priority": "high",
+            "due_at": "2027-01-10T00:00:00Z",
+        },
+        {
+            "title": "Beta task",
+            "description": r"ordinary words C:\tasks",
+            "status_value": "in_progress",
+            "priority": "low",
+            "due_at": "2027-01-20T00:00:00Z",
+        },
+        {
+            "title": "Gamma done",
+            "status_value": "done",
+            "priority": "medium",
+        },
+        {
+            "title": "Second todo",
+            "status_value": "todo",
+            "priority": "low",
+            "due_at": "2027-02-01T00:00:00Z",
+        },
+        {
+            "title": "Zeta todo",
+            "status_value": "todo",
+            "priority": "medium",
+        },
+    )
+    for task in tasks:
+        _create_task(task_client, access_token, **task)
+
+    first_page = _list_payload(
+        task_client,
+        access_token,
+        params={"page": 1, "page_size": 2},
+    )
+    second_page = _list_payload(
+        task_client,
+        access_token,
+        params={"page": 2, "page_size": 2},
+    )
+    assert first_page["total"] == 5
+    assert first_page["pages"] == 3
+    assert first_page["page"] == 1
+    assert first_page["page_size"] == 2
+    first_items = cast(list[dict[str, object]], first_page["items"])
+    second_items = cast(list[dict[str, object]], second_page["items"])
+    assert len(first_items) == len(second_items) == 2
+    assert {item["id"] for item in first_items}.isdisjoint({item["id"] for item in second_items})
+
+    todo = _list_payload(task_client, access_token, params={"status": "todo"})
+    assert todo["total"] == 3
+    high = _list_payload(task_client, access_token, params={"priority": "high"})
+    assert high["total"] == 1
+    due_window = _list_payload(
+        task_client,
+        access_token,
+        params={
+            "due_from": "2027-01-15T00:00:00Z",
+            "due_to": "2027-01-31T23:59:59Z",
+        },
+    )
+    assert due_window["total"] == 1
+
+    percent_search = _list_payload(task_client, access_token, params={"search": "100%"})
+    underscore_search = _list_payload(task_client, access_token, params={"search": "_"})
+    backslash_search = _list_payload(task_client, access_token, params={"search": "\\"})
+    assert percent_search["total"] == 1
+    assert underscore_search["total"] == 1
+    assert backslash_search["total"] == 1
+
+    sorted_payload = _list_payload(
+        task_client,
+        access_token,
+        params={"sort_by": "title", "sort_order": "asc", "page_size": 100},
+    )
+    sorted_items = cast(list[dict[str, object]], sorted_payload["items"])
+    titles = [str(item["title"]) for item in sorted_items]
+    assert titles == sorted(titles, key=str.casefold)
+
+    due_desc = _list_payload(
+        task_client,
+        access_token,
+        params={"sort_by": "due_at", "sort_order": "desc", "page_size": 100},
+    )
+    due_items = cast(list[dict[str, object]], due_desc["items"])
+    assert [item["title"] for item in due_items[:3]] == [
+        "Second todo",
+        "Beta task",
+        "Alpha 100% review",
+    ]
+    assert all(item["due_at"] is None for item in due_items[3:])
+    null_due_ids = [str(item["id"]) for item in due_items[3:]]
+    assert null_due_ids == sorted(null_due_ids, reverse=True)
+
+    repeated_due_desc = _list_payload(
+        task_client,
+        access_token,
+        params={"sort_by": "due_at", "sort_order": "desc", "page_size": 100},
+    )
+    repeated_items = cast(list[dict[str, object]], repeated_due_desc["items"])
+    assert [item["id"] for item in repeated_items] == [item["id"] for item in due_items]
+
+
+@pytest.mark.integration
+def test_detail_and_all_mutations_are_strictly_owner_scoped(task_client: TestClient) -> None:
+    owner_token, _ = _register(task_client)
+    task, task_etag = _create_task(task_client, owner_token, title="Private task")
+    task_id = str(task["id"])
+
+    other_token, _ = _register(
+        task_client,
+        email="other-owner@example.com",
+        display_name="Other Owner",
+    )
+    assert _list_payload(task_client, other_token)["total"] == 0
+    assert (
+        task_client.get(f"{TASKS_PATH}/{task_id}", headers=_headers(other_token)).status_code == 404
+    )
+    assert (
+        task_client.patch(
+            f"{TASKS_PATH}/{task_id}",
+            headers=_headers(other_token, if_match=task_etag),
+            json={"title": "Stolen"},
+        ).status_code
+        == 404
+    )
+    assert (
+        task_client.delete(
+            f"{TASKS_PATH}/{task_id}",
+            headers=_headers(other_token, if_match=task_etag),
+        ).status_code
+        == 404
+    )
+
+    owner_detail = task_client.get(f"{TASKS_PATH}/{task_id}", headers=_headers(owner_token))
+    assert owner_detail.status_code == 200
+    assert owner_detail.headers["etag"] == task_etag
+    assert owner_detail.json()["etag"] == task_etag
+    assert owner_detail.json()["title"] == "Private task"
+
+
+@pytest.mark.integration
+def test_patch_requires_if_match_updates_atomically_and_rejects_stale_version(
+    task_client: TestClient,
+) -> None:
+    access_token, _ = _register(task_client)
+    task, current_etag = _create_task(
+        task_client,
+        access_token,
+        description="Remove me",
+        due_at="2027-01-15T00:00:00Z",
+    )
+    task_id = str(task["id"])
+
+    missing = task_client.patch(
+        f"{TASKS_PATH}/{task_id}",
+        headers=_headers(access_token),
+        json={"title": "No precondition"},
+    )
+    malformed_values = (
+        current_etag.strip('"'),
+        f"W/{current_etag}",
+        "*",
+        f"{current_etag}, {current_etag}",
+        _task_etag(uuid4(), 1),
+    )
+    empty = task_client.patch(
+        f"{TASKS_PATH}/{task_id}",
+        headers=_headers(access_token, if_match=current_etag),
+        json={},
+    )
+    assert missing.status_code == 428
+    for malformed_value in malformed_values:
+        malformed = task_client.patch(
+            f"{TASKS_PATH}/{task_id}",
+            headers=_headers(access_token, if_match=malformed_value),
+            json={"title": "Malformed precondition"},
+        )
+        assert malformed.status_code == 400, malformed.text
+    assert empty.status_code == 422
+
+    invalid_updates = (
+        {"title": None},
+        {"status": None},
+        {"priority": None},
+        {"due_at": "2027-01-15T09:30:00"},
+    )
+    for payload in invalid_updates:
+        invalid = task_client.patch(
+            f"{TASKS_PATH}/{task_id}",
+            headers=_headers(access_token, if_match=current_etag),
+            json=payload,
+        )
+        assert invalid.status_code == 422, invalid.text
+
+    unchanged = task_client.get(f"{TASKS_PATH}/{task_id}", headers=_headers(access_token))
+    assert unchanged.status_code == 200
+    assert unchanged.json()["title"] == "Example task"
+    assert unchanged.json()["version"] == 1
+    assert unchanged.headers["etag"] == current_etag
+
+    updated = task_client.patch(
+        f"{TASKS_PATH}/{task_id}",
+        headers=_headers(access_token, if_match=current_etag),
+        json={
+            "title": "  Updated task  ",
+            "description": None,
+            "due_at": None,
+            "status": "done",
+            "priority": "high",
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    updated_body = updated.json()
+    assert updated_body["title"] == "Updated task"
+    assert updated_body["description"] is None
+    assert updated_body["due_at"] is None
+    assert updated_body["status"] == "done"
+    assert updated_body["priority"] == "high"
+    assert updated_body["version"] == 2
+    updated_etag = _task_etag(task_id, 2)
+    assert updated.headers["etag"] == updated_etag
+    assert updated_body["etag"] == updated_etag
+
+    stale = task_client.patch(
+        f"{TASKS_PATH}/{task_id}",
+        headers=_headers(access_token, if_match=current_etag),
+        json={"title": "Stale overwrite"},
+    )
+    assert stale.status_code == 412
+    assert stale.headers["etag"] == updated_etag
+    current = task_client.get(f"{TASKS_PATH}/{task_id}", headers=_headers(access_token))
+    assert current.json()["title"] == "Updated task"
+    assert current.json()["version"] == 2
+    assert current.headers["etag"] == updated_etag
+
+
+@pytest.mark.integration
+def test_two_concurrent_patches_allow_exactly_one_versioned_write(
+    task_client: TestClient,
+    task_database_url: str,
+) -> None:
+    access_token, _ = _register(task_client)
+    task, current_etag = _create_task(task_client, access_token, title="Race target")
+    task_id = str(task["id"])
+    barrier = Barrier(2)
+
+    def patch_in_worker(title: str) -> tuple[int, str | None, dict[str, object]]:
+        with TestClient(create_app(_test_settings(task_database_url))) as worker_client:
+            barrier.wait(timeout=10)
+            response = worker_client.patch(
+                f"{TASKS_PATH}/{task_id}",
+                headers=_headers(access_token, if_match=current_etag),
+                json={"title": title},
+            )
+            return (
+                response.status_code,
+                response.headers.get("etag"),
+                cast(dict[str, object], response.json()),
+            )
+
+    titles = ("Concurrent writer A", "Concurrent writer B")
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(patch_in_worker, title) for title in titles]
+        results = [future.result(timeout=30) for future in futures]
+
+    assert sorted(result[0] for result in results) == [200, 412]
+    expected_etag = _task_etag(task_id, 2)
+    assert {result[1] for result in results} == {expected_etag}
+    winner = next(result for result in results if result[0] == 200)
+    assert winner[2]["version"] == 2
+    assert winner[2]["etag"] == expected_etag
+    assert winner[2]["title"] in titles
+
+    stored = asyncio.run(_stored_task(task_database_url, UUID(task_id)))
+    assert stored is not None
+    assert stored.version == 2
+    assert stored.title == winner[2]["title"]
+
+
+@pytest.mark.integration
+def test_delete_requires_current_version_and_is_irreversible(task_client: TestClient) -> None:
+    access_token, _ = _register(task_client)
+    task, current_etag = _create_task(task_client, access_token, title="Delete me")
+    task_id = str(task["id"])
+
+    missing = task_client.delete(f"{TASKS_PATH}/{task_id}", headers=_headers(access_token))
+    stale = task_client.delete(
+        f"{TASKS_PATH}/{task_id}",
+        headers=_headers(access_token, if_match=_task_etag(task_id, 99)),
+    )
+    assert missing.status_code == 428
+    assert stale.status_code == 412
+    assert (
+        task_client.get(f"{TASKS_PATH}/{task_id}", headers=_headers(access_token)).status_code
+        == 200
+    )
+
+    deleted = task_client.delete(
+        f"{TASKS_PATH}/{task_id}",
+        headers=_headers(access_token, if_match=current_etag),
+    )
+    assert deleted.status_code == 204
+    assert deleted.content == b""
+    assert (
+        task_client.get(f"{TASKS_PATH}/{task_id}", headers=_headers(access_token)).status_code
+        == 404
+    )
+
+
+@pytest.mark.integration
+def test_task_cors_allows_preconditions_and_exposes_resource_headers(
+    task_client: TestClient,
+) -> None:
+    origin = "http://localhost:5173"
+    preflight = task_client.options(
+        f"{TASKS_PATH}/{uuid4()}",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "PATCH",
+            "Access-Control-Request-Headers": "authorization,content-type,if-match",
+        },
+    )
+    assert preflight.status_code == 200, preflight.text
+    allowed_headers = {
+        value.strip().casefold()
+        for value in preflight.headers["access-control-allow-headers"].split(",")
+    }
+    assert {"authorization", "content-type", "if-match"} <= allowed_headers
+
+    access_token, _ = _register(task_client)
+    created = task_client.post(
+        TASKS_PATH,
+        headers={**_headers(access_token), "Origin": origin},
+        json={"title": "CORS resource"},
+    )
+    assert created.status_code == 201, created.text
+    exposed_headers = {
+        value.strip().casefold()
+        for value in created.headers["access-control-expose-headers"].split(",")
+    }
+    assert {"etag", "location"} <= exposed_headers
+    assert created.headers["etag"] == created.json()["etag"]
+    assert created.headers["location"] == f"{TASKS_PATH}/{created.json()['id']}"
+
+
+@pytest.mark.integration
+def test_openapi_marks_if_match_as_required(task_client: TestClient) -> None:
+    response = task_client.get("/openapi.json")
+    assert response.status_code == 200
+    schema = cast(dict[str, object], response.json())
+    paths = cast(dict[str, dict[str, object]], schema["paths"])
+    task_path = paths["/api/v1/tasks/{task_id}"]
+
+    for operation_name in ("patch", "delete"):
+        operation = cast(dict[str, object], task_path[operation_name])
+        parameters = cast(list[dict[str, object]], operation["parameters"])
+        if_match_parameters = [
+            parameter
+            for parameter in parameters
+            if parameter.get("in") == "header" and parameter.get("name") == "If-Match"
+        ]
+        assert len(if_match_parameters) == 1
+        assert if_match_parameters[0]["required"] is True
