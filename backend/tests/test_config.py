@@ -14,10 +14,14 @@ def test_normalizes_plain_postgresql_provider_url_for_async_engine() -> None:
         _env_file=None,
         database_url="postgresql://app:secret@database:5432/task_management",
     )
-
     assert settings.database_url == (
         "postgresql+asyncpg://app:secret@database:5432/task_management"
     )
+
+
+def test_rejects_short_jwt_signing_secret() -> None:
+    with pytest.raises(ValidationError, match="at least 32 characters"):
+        Settings(_env_file=None, jwt_secret_key="too-short")
 
 
 def test_rejects_insecure_production_defaults() -> None:
@@ -47,6 +51,18 @@ def test_requires_secure_cookies_in_production() -> None:
             environment="production",
             database_url="postgresql+asyncpg://app:secret@database:5432/app",
             jwt_secret_key="a-production-secret-that-is-at-least-32-characters",
+        )
+
+
+def test_rejects_wildcard_cors_with_production_credentials() -> None:
+    with pytest.raises(ValidationError, match="Wildcard CORS origins"):
+        Settings(
+            _env_file=None,
+            environment="production",
+            database_url="postgresql+asyncpg://app:secret@database:5432/app",
+            jwt_secret_key="a-production-secret-that-is-at-least-32-characters",
+            cookie_secure=True,
+            cors_origins=["*"],
         )
 
 

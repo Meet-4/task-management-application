@@ -12,10 +12,11 @@ A production-quality full-stack task management application built with React, Fa
 
 ## Project status
 
-The repository foundation and database layer are in place. It includes a tested React
-frontend scaffold, a FastAPI service foundation, SQLAlchemy models, reviewed Alembic
-migrations, and a Docker Compose PostgreSQL development environment. Authentication and
-task API features will be delivered in the next milestones.
+The repository foundation, database layer, and backend authentication API are in place. It
+includes a tested React frontend scaffold, FastAPI, SQLAlchemy models, reviewed Alembic
+migrations, JWT access tokens, rotating refresh sessions, and a Docker Compose PostgreSQL
+development environment. Task APIs and the frontend authentication experience are the next
+milestones.
 
 ## Structure
 
@@ -71,6 +72,9 @@ task API features will be delivered in the next milestones.
 The frontend is served at `http://127.0.0.1:5173`. The API is served at
 `http://127.0.0.1:8000`, with Swagger UI at `/docs`, ReDoc at `/redoc`, and
 liveness/readiness checks at `/health/live` and `/health/ready`.
+
+Authentication endpoints live under `/api/v1/auth`. See the [API guide](docs/API.md) for
+requests, responses, cookie rotation, CSRF handling, and production requirements.
 
 ## Database schema and migrations
 
@@ -143,6 +147,10 @@ data.
 - Local services bind to the loopback interface by default.
 - The API rejects unsafe production defaults at startup.
 - Authentication secrets in the examples are placeholders and must be replaced.
+- Passwords use Argon2id; raw refresh tokens are kept in HttpOnly cookies and only their
+  SHA-256 digests are stored in PostgreSQL.
+- Production login and registration traffic requires a shared gateway or distributed rate
+  limiter before public deployment.
 
-Authentication, API usage, testing, and deployment documentation will be expanded
+Task API usage, frontend integration, and deployment documentation will be expanded
 alongside the corresponding milestones.

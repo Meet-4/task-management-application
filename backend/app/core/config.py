@@ -9,7 +9,7 @@ DEFAULT_DATABASE_URL = (
     "@localhost:5432/task_management"
 )
 # This placeholder is permitted only for non-production startup and is rejected below in production.
-DEFAULT_JWT_SECRET = "development-only-change-me"  # noqa: S105
+DEFAULT_JWT_SECRET = "development-only-change-me-use-32-characters"  # noqa: S105
 
 
 class Settings(BaseSettings):
@@ -52,6 +52,9 @@ class Settings(BaseSettings):
         elif not self.database_url.startswith("postgresql+asyncpg://"):
             raise ValueError("DATABASE_URL must use PostgreSQL with the asyncpg driver")
 
+        if len(self.jwt_secret_key.get_secret_value()) < 32:
+            raise ValueError("JWT_SECRET_KEY must contain at least 32 characters")
+
         if self.cookie_samesite == "none" and not self.cookie_secure:
             raise ValueError("SameSite=None cookies must also be secure")
 
@@ -64,6 +67,8 @@ class Settings(BaseSettings):
                 raise ValueError("JWT_SECRET_KEY must be replaced in production")
             if not self.cookie_secure:
                 raise ValueError("Secure cookies are required in production")
+            if "*" in self.cors_origins:
+                raise ValueError("Wildcard CORS origins are forbidden in production")
 
         return self
 

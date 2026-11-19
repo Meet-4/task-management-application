@@ -28,6 +28,25 @@ All backend environment variables use the `TASK_API_` prefix. Run
 `pip-audit --skip-editable` after installing development dependencies to scan
 all third-party packages in the resolved environment.
 
+## Authentication API
+
+Authentication routes are mounted at `/api/v1/auth`:
+
+- `POST /register` creates a user and initial refresh session.
+- `POST /login` verifies an Argon2id password hash.
+- `POST /refresh` atomically rotates a single-use refresh token.
+- `POST /logout` revokes the current refresh session.
+- `GET /me` validates the bearer JWT and its live database session.
+
+Access JWTs are short-lived and must be sent as `Authorization: Bearer <token>`. Refresh
+credentials are opaque, stored only as SHA-256 hashes, and delivered through the HttpOnly
+`task_refresh` cookie. Refresh and logout also require the readable `task_csrf` cookie to
+match `X-CSRF-Token`; the signed value is bound to the refresh-session ID.
+
+See [`../docs/API.md`](../docs/API.md) for the complete HTTP contract and production
+checklist. Before public deployment, configure shared rate limiting for registration and
+login at a gateway or distributed store.
+
 ## Database schema
 
 The SQLAlchemy model layer contains three related tables:
