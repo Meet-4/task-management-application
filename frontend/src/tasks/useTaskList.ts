@@ -1,0 +1,191 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import type {
+  AuthenticatedRequest,
+  SortOrder,
+  Task,
+  TaskList,
+  TaskPriority,
+  TaskQuery,
+  TaskSortBy,
+  TaskStatus,
+} from '../api/tasks';
+import { listTasks } from '../api/tasks';
+import { errorMessage } from '../api/http';
+import { type DueFilter, dueFilterQuery } from './taskUtils';
+
+export interface TaskListFilters {
+  due: DueFilter;
+  page: number;
+  pageSize: number;
+  priority: 'all' | TaskPriority;
+  search: string;
+  sortBy: TaskSortBy;
+  sortOrder: SortOrder;
+  status: 'all' | TaskStatus;
+}
+
+export const defaultTaskFilters: TaskListFilters = {
+  due: 'any',
+  page: 1,
+  pageSize: 12,
+  priority: 'all',
+  search: '',
+  sortBy: 'updated_at',
+  sortOrder: 'desc',
+  status: 'all',
+};
+
+function useDebouncedValue(value: string, delay: number): string {
+  const [debounced, setDebounced] = useState(value);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(value), delay);
+    return () => window.clearTimeout(timer);
+  }, [delay, value]);
+
+  return debounced;
+}
+
+export function useTaskList(request: AuthenticatedRequest) {
+  const [filters, setFilters] = useState<TaskListFilters>(defaultTaskFilters);
+  const [data, setData] = useState<TaskList | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const requestSequence = useRef(0);
+  const dataRef = useRef<TaskList | null>(null);
+  const debouncedSearch = useDebouncedValue(filters.search, 300);
+
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
+
+  const query = useMemo<TaskQuery>(
+    () => ({
+      page: filters.page,
+      pageSize: filters.pageSize,
+      ...(filters.priority === 'all' ? {} : { priority: filters.priority }),
+      ...(debouncedSearch.trim() ? { search: debouncedSearch.trim() } : {}),
+      sortBy: filters.sortBy,
+      sortOrder: filters.sortOrder,
+      ...(filters.status === 'all' ? {} : { status: filters.status }),
+    }),
+    [
+      debouncedSearch,
+      filters.page,
+      filters.pageSize,
+      filters.priority,
+      filters.sortBy,
+      filters.sortOrder,
+      filters.status,
+    ],
+  );
+
+  const loadTasks = useCallback(async () => {
+    const sequence = ++requestSequence.current;
+    setError(null);
+    setRefreshing(dataRef.current !== null);
+
+    try {
+      const response = await listTasks(request, {
+        ...query,
+        ...dueFilterQuery(filters.due),
+      });
+      if (sequence !== requestSequence.current) {
+        return;
+      }
+      if (response.pages > 0 && response.page > response.pages) {
+        setFilters((current) => ({ ...current, page: response.pages }));
+        return;
+      }
+      dataRef.current = response;
+      setData(response);
+    } catch (caught) {
+      if (sequence === requestSequence.current) {
+        setError(errorMessage(caught, 'Unable to load your tasks. Please try again.'));
+      }
+    } finally {
+      if (sequence === requestSequence.current) {
+        setRefreshing(false);
+      }
+    }
+  }, [filters.due, query, request]);
+
+  useEffect(() => {
+    void loadTasks();
+
+    return () => {
+      requestSequence.current += 1;
+    };
+  }, [loadTasks]);
+
+  const updateFilters = useCallback((patch: Partial<Omit<TaskListFilters, 'page'>>) => {
+    setFilters((current) => ({ ...current, ...patch, page: 1 }));
+  }, []);
+
+  const setPage = useCallback((page: number) => {
+    setFilters((current) => ({ ...current, page: Math.max(1, page) }));
+  }, []);
+
+  const clearFilters = useCallback(() => setFilters(defaultTaskFilters), []);
+  const reload = useCallback(() => void loadTasks(), [loadTasks]);
+  const resetToFirstPage = useCallback(() => {
+    setFilters((current) => ({ ...current, page: 1 }));
+    if (filters.page === 1) {
+      void loadTasks();
+    }
+  }, [filters.page, loadTasks]);
+
+  const replaceTask = useCallback((task: Task) => {
+    setData((current) => {
+      if (!current) {
+        return current;
+      }
+      const next = {
+        ...current,
+        items: current.items.map((item) => (item.id === task.id ? task : item)),
+      };
+      dataRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const removeTask = useCallback((taskId: string) => {
+    setData((current) => {
+      if (!current) {
+        return current;
+      }
+      const next = {
+        ...current,
+        items: current.items.filter((item) => item.id !== taskId),
+        total: Math.max(0, current.total - 1),
+      };
+      dataRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const hasActiveFilters =
+    filters.search.trim() !== '' ||
+    filters.status !== 'all' ||
+    filters.priority !== 'all' ||
+    filters.due !== 'any' ||
+    filters.sortBy !== defaultTaskFilters.sortBy ||
+    filters.sortOrder !== defaultTaskFilters.sortOrder;
+
+  return {
+    clearFilters,
+    data,
+    error,
+    filters,
+    hasActiveFilters,
+    loading: data === null && error === null,
+    refreshing,
+    reload,
+    removeTask,
+    replaceTask,
+    resetToFirstPage,
+    setPage,
+    updateFilters,
+  };
+}

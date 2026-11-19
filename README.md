@@ -12,11 +12,14 @@ A production-quality full-stack task management application built with React, Fa
 
 ## Project status
 
-The repository foundation, backend API, and frontend authentication experience are in place.
-It includes responsive registration and login pages, protected React routes, in-memory access
-tokens, automatic rotating-session restoration, FastAPI, reviewed Alembic migrations, and
-owner-scoped task CRUD with filtering and optimistic concurrency. The complete task dashboard
-is the next milestone.
+The application now has its complete core product flow: responsive registration and login,
+protected React routes, in-memory access tokens, rotating-session restoration, and a responsive
+task dashboard backed by the FastAPI task API. Users can create, search, filter, sort, paginate,
+edit, complete, reopen, and delete their own tasks. Task edits and deletions use ETags to prevent
+one browser from silently overwriting a newer change from another session.
+
+The remaining milestone is release hardening: end-to-end browser coverage, deployment manifests,
+continuous integration, and the production operations guide.
 
 ## Structure
 
@@ -77,9 +80,11 @@ Authentication endpoints live under `/api/v1/auth`, and task endpoints live unde
 `/api/v1/tasks`. See the [API guide](docs/API.md) for requests, responses, filtering,
 concurrency control, cookie rotation, CSRF handling, and production requirements.
 
-The frontend exposes `/login`, `/register`, and the protected `/app` route. Keep the frontend
-and API hostnames consistent during local development (`127.0.0.1` by default), because host-only
-refresh cookies intentionally do not move between `localhost` and `127.0.0.1`.
+The frontend exposes `/login`, `/register`, and the protected `/app` route. The task dashboard
+supports server-side search, status/priority/due-date filters, sorting, pagination, and safe
+conflict resolution. Keep the frontend and API hostnames consistent during local development
+(`127.0.0.1` by default), because host-only refresh cookies intentionally do not move between
+`localhost` and `127.0.0.1`.
 
 ## Database schema and migrations
 
@@ -159,6 +164,7 @@ data.
   rotating HttpOnly refresh cookie with signed double-submit CSRF proof.
 - Production login and registration traffic requires a shared gateway or distributed rate
   limiter before public deployment.
+- Task updates and deletions replay the exact server-issued ETag in `If-Match`; `412` conflicts
+  require an explicit user decision and are never overwritten automatically.
 
-Task-dashboard integration and deployment documentation will be expanded alongside the
-corresponding milestones.
+Deployment documentation will be expanded during the release-hardening milestone.

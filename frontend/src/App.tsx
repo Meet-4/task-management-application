@@ -3,9 +3,9 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 
 import { useAuth } from './auth/AuthContext';
 import { Brand } from './components/Brand';
-import { DashboardPage } from './pages/DashboardPage';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
+import { TaskDashboardPage } from './pages/TaskDashboardPage';
 
 function SessionBoundary({ children }: { children: ReactNode }) {
   const { retrySession, status } = useAuth();
@@ -93,7 +93,7 @@ export function App() {
           path="/app"
           element={
             <Protected>
-              <DashboardPage />
+              <TaskDashboardPage />
             </Protected>
           }
         />

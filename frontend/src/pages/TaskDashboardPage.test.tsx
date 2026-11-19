@@ -1,0 +1,238 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ApiError } from '../api/http';
+import { TaskDashboardPage } from './TaskDashboardPage';
+
+const authMocks = vi.hoisted(() => ({
+  logout: vi.fn<() => Promise<void>>(),
+  request: vi.fn<(path: string, init?: RequestInit) => Promise<unknown>>(),
+}));
+
+vi.mock('../auth/AuthContext', () => ({
+  useAuth: () => ({
+    logout: authMocks.logout,
+    request: authMocks.request,
+    user: {
+      displayName: 'Test User',
+      email: 'test@example.com',
+      id: 'user-1',
+    },
+  }),
+}));
+
+const task = (overrides: Record<string, unknown> = {}) => ({
+  created_at: '2026-11-18T09:00:00Z',
+  description: 'Confirm all dashboard interactions',
+  due_at: null,
+  etag: '"task-1-v1"',
+  id: 'task-1',
+  owner_id: 'user-1',
+  priority: 'high',
+  status: 'todo',
+  title: 'Ship dashboard',
+  updated_at: '2026-11-18T10:00:00Z',
+  version: 1,
+  ...overrides,
+});
+
+const taskList = (items: unknown[] = []) => ({
+  items,
+  page: 1,
+  page_size: 12,
+  pages: items.length > 0 ? 1 : 0,
+  total: items.length,
+});
+
+function renderDashboard() {
+  return render(
+    <MemoryRouter>
+      <TaskDashboardPage />
+    </MemoryRouter>,
+  );
+}
+
+function matchingCalls(path: string, method?: string) {
+  return authMocks.request.mock.calls.filter(
+    ([calledPath, init]) =>
+      calledPath === path && (method === undefined || (init?.method ?? 'GET') === method),
+  );
+}
+
+describe('TaskDashboardPage', () => {
+  beforeEach(() => {
+    authMocks.logout.mockReset().mockResolvedValue(undefined);
+    authMocks.request.mockReset();
+  });
+
+  it('loads the authenticated task list and renders task content', async () => {
+    authMocks.request.mockResolvedValue(taskList([task()]));
+
+    renderDashboard();
+
+    expect(await screen.findByRole('heading', { name: 'Ship dashboard' })).toBeInTheDocument();
+    expect(screen.getByText('Confirm all dashboard interactions')).toBeInTheDocument();
+    expect(authMocks.request).toHaveBeenCalledWith(
+      '/tasks?page=1&page_size=12&sort_by=updated_at&sort_order=desc',
+    );
+  });
+
+  it('distinguishes the first-use empty state', async () => {
+    authMocks.request.mockResolvedValue(taskList());
+
+    renderDashboard();
+
+    expect(await screen.findByRole('heading', { name: 'No tasks yet' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create first task' })).toBeInTheDocument();
+  });
+
+  it('debounces and trims task searches before requesting results', async () => {
+    const user = userEvent.setup();
+    authMocks.request.mockResolvedValue(taskList());
+    renderDashboard();
+    await screen.findByRole('heading', { name: 'No tasks yet' });
+
+    await user.type(screen.getByRole('searchbox', { name: 'Search tasks' }), '  roadmap  ');
+
+    await waitFor(() =>
+      expect(
+        authMocks.request.mock.calls.some(([path]) => {
+          const [pathname, query = ''] = path.split('?');
+          const parameters = new URLSearchParams(query);
+          return (
+            pathname === '/tasks' &&
+            parameters.get('page') === '1' &&
+            parameters.get('search') === 'roadmap'
+          );
+        }),
+      ).toBe(true),
+    );
+  });
+
+  it('creates a normalized task and refreshes the current list', async () => {
+    const user = userEvent.setup();
+    const created = task({
+      description: null,
+      etag: '"task-1-v1"',
+      priority: 'medium',
+      title: 'Prepare release notes',
+    });
+    let createdTask = false;
+    authMocks.request.mockImplementation(async (path, init) => {
+      if (path === '/tasks' && init?.method === 'POST') {
+        createdTask = true;
+        return created;
+      }
+      if (path.startsWith('/tasks?')) {
+        return taskList(createdTask ? [created] : []);
+      }
+      throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${path}`);
+    });
+
+    renderDashboard();
+    await screen.findByRole('heading', { name: 'No tasks yet' });
+    await user.click(screen.getByRole('button', { name: 'New task' }));
+    await user.type(screen.getByLabelText('Title'), '  Prepare release notes  ');
+    await user.click(screen.getByRole('button', { name: 'Create task' }));
+
+    await waitFor(() => expect(matchingCalls('/tasks', 'POST')).toHaveLength(1));
+    const [, init] = matchingCalls('/tasks', 'POST')[0] ?? [];
+    expect(JSON.parse(String(init?.body))).toEqual({
+      description: null,
+      due_at: null,
+      priority: 'medium',
+      status: 'todo',
+      title: 'Prepare release notes',
+    });
+    expect(
+      await screen.findByRole('heading', { name: 'Prepare release notes' }),
+    ).toBeInTheDocument();
+  });
+
+  it('uses the exact returned ETags for completion and deletion', async () => {
+    const user = userEvent.setup();
+    let currentTask: ReturnType<typeof task> | null = task();
+    authMocks.request.mockImplementation(async (path, init) => {
+      if (path.startsWith('/tasks?')) {
+        return taskList(currentTask ? [currentTask] : []);
+      }
+      if (path === '/tasks/task-1' && init?.method === 'PATCH') {
+        currentTask = task({ etag: '"task-1-v2"', status: 'done', version: 2 });
+        return currentTask;
+      }
+      if (path === '/tasks/task-1' && init?.method === 'DELETE') {
+        currentTask = null;
+        return null;
+      }
+      throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${path}`);
+    });
+
+    renderDashboard();
+    await screen.findByRole('heading', { name: 'Ship dashboard' });
+    await user.click(screen.getByRole('button', { name: 'Mark Ship dashboard complete' }));
+
+    await waitFor(() => expect(matchingCalls('/tasks/task-1', 'PATCH')).toHaveLength(1));
+    const [, patchInit] = matchingCalls('/tasks/task-1', 'PATCH')[0] ?? [];
+    expect(patchInit?.headers).toEqual({ 'If-Match': '"task-1-v1"' });
+    expect(JSON.parse(String(patchInit?.body))).toEqual({ status: 'done' });
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Mark Ship dashboard not complete' }),
+      ).toBeInTheDocument(),
+    );
+    await user.click(screen.getByRole('button', { name: 'Delete Ship dashboard' }));
+    await user.click(screen.getByRole('button', { name: 'Delete task' }));
+
+    await waitFor(() => expect(matchingCalls('/tasks/task-1', 'DELETE')).toHaveLength(1));
+    const [, deleteInit] = matchingCalls('/tasks/task-1', 'DELETE')[0] ?? [];
+    expect(deleteInit?.headers).toEqual({ 'If-Match': '"task-1-v2"' });
+  });
+
+  it('preserves an edit draft on conflict and requires an explicit retry', async () => {
+    const user = userEvent.setup();
+    const latest = task({
+      etag: '"task-1-v2"',
+      title: 'Server title',
+      updated_at: '2026-11-19T10:00:00Z',
+      version: 2,
+    });
+    let patchCount = 0;
+    authMocks.request.mockImplementation(async (path, init) => {
+      if (path.startsWith('/tasks?')) {
+        return taskList([task()]);
+      }
+      if (path === '/tasks/task-1' && init?.method === 'PATCH') {
+        patchCount += 1;
+        if (patchCount === 1) {
+          throw new ApiError('Task changed', 412);
+        }
+        return task({ etag: '"task-1-v3"', title: 'My preserved draft', version: 3 });
+      }
+      if (path === '/tasks/task-1' && init?.method === undefined) {
+        return latest;
+      }
+      throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${path}`);
+    });
+
+    renderDashboard();
+    await screen.findByRole('heading', { name: 'Ship dashboard' });
+    await user.click(screen.getByRole('button', { name: 'Edit Ship dashboard' }));
+    const title = screen.getByLabelText('Title');
+    await user.clear(title);
+    await user.type(title, 'My preserved draft');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    expect(await screen.findByText('This task changed somewhere else.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Title')).toHaveValue('My preserved draft');
+    expect(matchingCalls('/tasks/task-1', 'PATCH')).toHaveLength(1);
+
+    await user.click(screen.getByRole('button', { name: 'Apply my changes' }));
+    await waitFor(() => expect(matchingCalls('/tasks/task-1', 'PATCH')).toHaveLength(2));
+    const [, retryInit] = matchingCalls('/tasks/task-1', 'PATCH')[1] ?? [];
+    expect(retryInit?.headers).toEqual({ 'If-Match': '"task-1-v2"' });
+    expect(JSON.parse(String(retryInit?.body))).toEqual({ title: 'My preserved draft' });
+  });
+});

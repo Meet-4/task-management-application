@@ -1,0 +1,414 @@
+import { useState } from 'react';
+
+import { ApiError, errorMessage } from '../api/http';
+import {
+  createTask,
+  deleteTask,
+  getTask,
+  type Task,
+  type TaskCreateInput,
+  type TaskUpdateInput,
+  updateTask,
+} from '../api/tasks';
+import { useAuth } from '../auth/AuthContext';
+import { Brand } from '../components/Brand';
+import { InlineAlert } from '../components/InlineAlert';
+import { DeleteTaskDialog } from '../components/tasks/DeleteTaskDialog';
+import { TaskCard } from '../components/tasks/TaskCard';
+import { TaskFormDialog, type TaskSaveOutcome } from '../components/tasks/TaskFormDialog';
+import { TaskListSkeleton } from '../components/tasks/TaskListSkeleton';
+import { TaskPagination } from '../components/tasks/TaskPagination';
+import { TaskToolbar } from '../components/tasks/TaskToolbar';
+import { useTaskList } from '../tasks/useTaskList';
+
+const initials = (displayName: string): string =>
+  displayName
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part.charAt(0).toUpperCase())
+    .join('') || 'U';
+
+export function TaskDashboardPage() {
+  const { logout, request, user } = useAuth();
+  const taskList = useTaskList(request);
+  const [signingOut, setSigningOut] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [announcement, setAnnouncement] = useState('');
+  const [editorTask, setEditorTask] = useState<Task | null | undefined>(undefined);
+  const [deleteTarget, setDeleteTarget] = useState<Task | null>(null);
+  const [busyTaskIds, setBusyTaskIds] = useState<Set<string>>(() => new Set());
+
+  if (!user) {
+    return null;
+  }
+
+  const signOut = async () => {
+    setError(null);
+    setSigningOut(true);
+    try {
+      await logout();
+    } catch (caught) {
+      setError(errorMessage(caught, 'Unable to sign out. Please try again.'));
+      setSigningOut(false);
+    }
+  };
+
+  const setTaskBusy = (taskId: string, busy: boolean) => {
+    setBusyTaskIds((current) => {
+      const next = new Set(current);
+      if (busy) {
+        next.add(taskId);
+      } else {
+        next.delete(taskId);
+      }
+      return next;
+    });
+  };
+
+  const saveTask = async (
+    input: TaskCreateInput | TaskUpdateInput,
+    etagOverride?: string,
+  ): Promise<TaskSaveOutcome> => {
+    setError(null);
+    if (editorTask === null) {
+      const created = await createTask(request, input as TaskCreateInput);
+      setAnnouncement(`Created ${created.title}.`);
+      taskList.resetToFirstPage();
+      return { kind: 'saved', task: created };
+    }
+    if (!editorTask) {
+      throw new Error('Choose a task before saving.');
+    }
+
+    setTaskBusy(editorTask.id, true);
+    try {
+      const updated = await updateTask(
+        request,
+        editorTask.id,
+        etagOverride ?? editorTask.etag,
+        input as TaskUpdateInput,
+      );
+      taskList.replaceTask(updated);
+      taskList.reload();
+      setAnnouncement(`Updated ${updated.title}.`);
+      return { kind: 'saved', task: updated };
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 412) {
+        try {
+          const latest = await getTask(request, editorTask.id);
+          taskList.replaceTask(latest);
+          taskList.reload();
+          return { kind: 'conflict', latest };
+        } catch (latestError) {
+          if (latestError instanceof ApiError && latestError.status === 404) {
+            taskList.removeTask(editorTask.id);
+            taskList.reload();
+            throw new Error('This task is no longer available.');
+          }
+          throw latestError;
+        }
+      }
+      if (caught instanceof ApiError && caught.status === 404) {
+        taskList.removeTask(editorTask.id);
+        taskList.reload();
+        throw new Error('This task is no longer available.');
+      }
+      throw caught;
+    } finally {
+      setTaskBusy(editorTask.id, false);
+    }
+  };
+
+  const toggleTask = async (task: Task) => {
+    setTaskBusy(task.id, true);
+    setError(null);
+    try {
+      const updated = await updateTask(request, task.id, task.etag, {
+        status: task.status === 'done' ? 'todo' : 'done',
+      });
+      taskList.replaceTask(updated);
+      taskList.reload();
+      setAnnouncement(
+        updated.status === 'done'
+          ? `Marked ${updated.title} complete.`
+          : `Reopened ${updated.title}.`,
+      );
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 412) {
+        try {
+          const latest = await getTask(request, task.id);
+          taskList.replaceTask(latest);
+          taskList.reload();
+          setAnnouncement(`Loaded a newer version of ${latest.title}. Review it and try again.`);
+        } catch (latestError) {
+          if (latestError instanceof ApiError && latestError.status === 404) {
+            taskList.removeTask(task.id);
+            taskList.reload();
+            setAnnouncement('That task is no longer available.');
+          } else {
+            setError(errorMessage(latestError, 'Unable to refresh the changed task.'));
+          }
+        }
+      } else if (caught instanceof ApiError && caught.status === 404) {
+        taskList.removeTask(task.id);
+        taskList.reload();
+        setAnnouncement('That task is no longer available.');
+      } else {
+        setError(errorMessage(caught, 'Unable to update this task. Please try again.'));
+      }
+    } finally {
+      setTaskBusy(task.id, false);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) {
+      return;
+    }
+    const task = deleteTarget;
+    setTaskBusy(task.id, true);
+    setError(null);
+    try {
+      await deleteTask(request, task.id, task.etag);
+      taskList.removeTask(task.id);
+      taskList.reload();
+      setAnnouncement(`Deleted ${task.title}.`);
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 412) {
+        try {
+          const latest = await getTask(request, task.id);
+          taskList.replaceTask(latest);
+          taskList.reload();
+          setDeleteTarget(latest);
+          throw new Error('This task changed. Review the latest title and confirm deletion again.');
+        } catch (latestError) {
+          if (latestError instanceof ApiError && latestError.status === 404) {
+            taskList.removeTask(task.id);
+            taskList.reload();
+            setAnnouncement('That task was already removed.');
+            return;
+          }
+          throw latestError;
+        }
+      }
+      if (caught instanceof ApiError && caught.status === 404) {
+        taskList.removeTask(task.id);
+        taskList.reload();
+        setAnnouncement('That task was already removed.');
+        return;
+      }
+      throw caught;
+    } finally {
+      setTaskBusy(task.id, false);
+    }
+  };
+
+  return (
+    <div className="min-h-svh bg-slate-100 text-slate-950">
+      <p className="sr-only" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </p>
+      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
+          <Brand />
+          <div className="flex items-center gap-3">
+            <div className="hidden text-right sm:block">
+              <p className="text-sm font-bold text-slate-900">{user.displayName}</p>
+              <p className="text-sm text-slate-500">{user.email}</p>
+            </div>
+            <span className="grid size-10 place-items-center rounded-full bg-indigo-100 text-sm font-bold text-indigo-800">
+              {initials(user.displayName)}
+            </span>
+            <button
+              className="min-h-10 rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:cursor-not-allowed disabled:opacity-60"
+              disabled={signingOut}
+              onClick={() => void signOut()}
+              type="button"
+            >
+              {signingOut ? 'Signing out…' : 'Sign out'}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-7xl px-5 py-8 sm:px-8 sm:py-10">
+        {error ? (
+          <div className="mb-6">
+            <InlineAlert message={error} />
+          </div>
+        ) : null}
+
+        <section
+          className="mb-7 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between"
+          aria-labelledby="dashboard-title"
+        >
+          <div>
+            <p className="text-sm font-bold text-indigo-700">Your workspace</p>
+            <h1 className="mt-1 text-3xl font-bold tracking-tight sm:text-4xl" id="dashboard-title">
+              My tasks
+            </h1>
+            <p className="mt-2 text-base leading-7 text-slate-600">
+              {taskList.data
+                ? `${taskList.data.total} ${taskList.data.total === 1 ? 'task' : 'tasks'} match this view.`
+                : 'Plan, prioritize, and keep work moving.'}
+            </p>
+          </div>
+          <button
+            className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-base font-bold text-white shadow-lg shadow-indigo-200 transition hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-indigo-600"
+            onClick={() => setEditorTask(null)}
+            type="button"
+          >
+            <svg aria-hidden="true" className="size-5" viewBox="0 0 24 24" fill="none">
+              <path
+                d="M12 5v14M5 12h14"
+                stroke="currentColor"
+                strokeLinecap="round"
+                strokeWidth="2"
+              />
+            </svg>
+            New task
+          </button>
+        </section>
+
+        <TaskToolbar
+          filters={taskList.filters}
+          hasActiveFilters={taskList.hasActiveFilters}
+          onChange={taskList.updateFilters}
+          onClear={taskList.clearFilters}
+          refreshing={taskList.refreshing}
+        />
+
+        <section className="mt-6" aria-labelledby="task-list-title">
+          <div className="mb-4 flex min-h-8 items-center justify-between gap-4">
+            <h2 className="text-lg font-bold" id="task-list-title">
+              Task list
+            </h2>
+            <div className="flex items-center gap-3">
+              {taskList.refreshing ? (
+                <span className="inline-flex items-center gap-2 text-sm font-semibold text-slate-500">
+                  <span className="size-4 animate-spin rounded-full border-2 border-slate-300 border-t-indigo-600" />
+                  Updating
+                </span>
+              ) : null}
+              <button
+                aria-label="Refresh tasks"
+                className="grid size-10 place-items-center rounded-xl text-slate-500 hover:bg-white hover:text-indigo-700 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                onClick={taskList.reload}
+                type="button"
+              >
+                <svg aria-hidden="true" className="size-5" viewBox="0 0 24 24" fill="none">
+                  <path
+                    d="M19 8V4m0 0h-4m4 0-3.1 3.1A7 7 0 1 0 19 13"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="1.8"
+                  />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          {taskList.loading ? <TaskListSkeleton /> : null}
+
+          {!taskList.loading && taskList.error && !taskList.data ? (
+            <div className="rounded-2xl border border-rose-200 bg-white p-8 text-center shadow-sm">
+              <h3 className="text-xl font-bold">Tasks could not be loaded</h3>
+              <p className="mt-2 text-base text-slate-600">{taskList.error}</p>
+              <button
+                className="mt-5 min-h-11 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                onClick={taskList.reload}
+                type="button"
+              >
+                Try again
+              </button>
+            </div>
+          ) : null}
+
+          {taskList.data && taskList.error ? (
+            <div
+              className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950"
+              role="status"
+            >
+              {taskList.error} Your existing results are still shown.
+            </div>
+          ) : null}
+
+          {taskList.data?.items.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
+              <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-indigo-50 text-indigo-700">
+                <svg aria-hidden="true" className="size-7" viewBox="0 0 24 24" fill="none">
+                  <path
+                    d="M8 7h10M8 12h10M8 17h6M4 7h.01M4 12h.01M4 17h.01"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeWidth="2"
+                  />
+                </svg>
+              </span>
+              <h3 className="mt-5 text-xl font-bold">
+                {taskList.hasActiveFilters ? 'No tasks match these filters' : 'No tasks yet'}
+              </h3>
+              <p className="mx-auto mt-2 max-w-md text-base leading-7 text-slate-600">
+                {taskList.hasActiveFilters
+                  ? 'Try a different search or clear the current filters.'
+                  : 'Create your first task and turn a plan into progress.'}
+              </p>
+              <button
+                className="mt-6 min-h-11 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                onClick={
+                  taskList.hasActiveFilters ? taskList.clearFilters : () => setEditorTask(null)
+                }
+                type="button"
+              >
+                {taskList.hasActiveFilters ? 'Clear filters' : 'Create first task'}
+              </button>
+            </div>
+          ) : null}
+
+          {taskList.data && taskList.data.items.length > 0 ? (
+            <ul className="space-y-4" aria-label="Tasks">
+              {taskList.data.items.map((task) => (
+                <li key={task.id}>
+                  <TaskCard
+                    busy={busyTaskIds.has(task.id)}
+                    onDelete={setDeleteTarget}
+                    onEdit={setEditorTask}
+                    onToggle={(selected) => void toggleTask(selected)}
+                    task={task}
+                  />
+                </li>
+              ))}
+            </ul>
+          ) : null}
+
+          {taskList.data ? (
+            <TaskPagination
+              onPageChange={taskList.setPage}
+              page={taskList.data.page}
+              pageSize={taskList.data.pageSize}
+              pages={taskList.data.pages}
+              total={taskList.data.total}
+            />
+          ) : null}
+        </section>
+      </main>
+
+      {editorTask !== undefined ? (
+        <TaskFormDialog
+          onClose={() => setEditorTask(undefined)}
+          onSave={saveTask}
+          task={editorTask}
+        />
+      ) : null}
+      {deleteTarget ? (
+        <DeleteTaskDialog
+          onClose={() => setDeleteTarget(null)}
+          onConfirm={confirmDelete}
+          task={deleteTarget}
+        />
+      ) : null}
+    </div>
+  );
+}

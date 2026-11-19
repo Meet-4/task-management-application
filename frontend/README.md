@@ -28,6 +28,21 @@ are host-only by design.
 - Authenticated API requests retry once after a `401` using a freshly rotated session.
 - Network failures, API validation messages, and logout failures remain visible and recoverable.
 
+## Task dashboard
+
+The protected `/app` route provides a responsive task-management workspace with:
+
+- Task creation, editing, completion/reopening, and confirmed deletion.
+- Debounced search plus status, priority, due-date, sorting, and pagination controls.
+- First-use, filtered-empty, loading, refresh, and recoverable error states.
+- Local-time due-date entry with UTC API serialization.
+- Exact ETag replay for updates and deletes. A `412 Precondition Failed` response preserves the
+  user's edit draft and requires an explicit choice before applying it over the latest version.
+- Per-task pending states, accessible dialogs, keyboard focus management, and live announcements.
+
+The frontend consumes `/api/v1/tasks` through the authenticated request layer, so expired access
+tokens retain the same single-refresh-and-retry behavior as the rest of the application.
+
 ## Quality checks
 
 ```powershell
@@ -41,5 +56,5 @@ npm audit --audit-level=high
 ```
 
 Component and API-client tests cover registration, login, protected routing, Strict Mode session
-restoration, CSRF logout, automatic refresh/retry, error handling, environment validation, and
-cookie parsing.
+restoration, CSRF logout, automatic refresh/retry, task request mapping, task-form conversion,
+ETag handling, dashboard mutations, error handling, environment validation, and cookie parsing.
