@@ -12,11 +12,11 @@ A production-quality full-stack task management application built with React, Fa
 
 ## Project status
 
-The repository foundation and backend API are in place. It includes a tested React frontend
-scaffold, FastAPI, SQLAlchemy models, reviewed Alembic migrations, JWT access tokens, rotating
-refresh sessions, owner-scoped task CRUD with filtering and optimistic concurrency, and a
-Docker Compose PostgreSQL development environment. The frontend authentication experience is
-the next milestone.
+The repository foundation, backend API, and frontend authentication experience are in place.
+It includes responsive registration and login pages, protected React routes, in-memory access
+tokens, automatic rotating-session restoration, FastAPI, reviewed Alembic migrations, and
+owner-scoped task CRUD with filtering and optimistic concurrency. The complete task dashboard
+is the next milestone.
 
 ## Structure
 
@@ -65,7 +65,7 @@ the next milestone.
 
    ```powershell
    Set-Location frontend
-   npm install
+   npm ci
    npm run dev
    ```
 
@@ -76,6 +76,10 @@ liveness/readiness checks at `/health/live` and `/health/ready`.
 Authentication endpoints live under `/api/v1/auth`, and task endpoints live under
 `/api/v1/tasks`. See the [API guide](docs/API.md) for requests, responses, filtering,
 concurrency control, cookie rotation, CSRF handling, and production requirements.
+
+The frontend exposes `/login`, `/register`, and the protected `/app` route. Keep the frontend
+and API hostnames consistent during local development (`127.0.0.1` by default), because host-only
+refresh cookies intentionally do not move between `localhost` and `127.0.0.1`.
 
 ## Database schema and migrations
 
@@ -114,6 +118,7 @@ npm run format:check
 npm run lint
 npm run typecheck
 npm test
+npm run test:coverage
 npm run build
 ```
 
@@ -150,8 +155,10 @@ data.
 - Authentication secrets in the examples are placeholders and must be replaced.
 - Passwords use Argon2id; raw refresh tokens are kept in HttpOnly cookies and only their
   SHA-256 digests are stored in PostgreSQL.
+- The browser keeps access tokens in React memory rather than `localStorage`; reloads use the
+  rotating HttpOnly refresh cookie with signed double-submit CSRF proof.
 - Production login and registration traffic requires a shared gateway or distributed rate
   limiter before public deployment.
 
-Frontend integration and deployment documentation will be expanded alongside the
+Task-dashboard integration and deployment documentation will be expanded alongside the
 corresponding milestones.

@@ -5,6 +5,9 @@
       "tailwindDirectives": true
     }
   },
+  "files": {
+    "includes": ["**", "!!**/coverage", "!!**/dist"]
+  },
   "linter": {
     "enabled": true,
     "rules": {

@@ -22,6 +22,12 @@ body {
   min-width: 320px;
   min-height: 100vh;
   margin: 0;
+  background: #f1f5f9;
+}
+
+::selection {
+  background: #c7d2fe;
+  color: #1e1b4b;
 }
 
 button,
