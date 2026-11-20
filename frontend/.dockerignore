@@ -1,0 +1,12 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+coverage
+dist
+e2e
+node_modules
+playwright-report
+test-results
+*.log

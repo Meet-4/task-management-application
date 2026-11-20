@@ -58,3 +58,21 @@ npm audit --audit-level=high
 Component and API-client tests cover registration, login, protected routing, Strict Mode session
 restoration, CSRF logout, automatic refresh/retry, task request mapping, task-form conversion,
 ETag handling, dashboard mutations, error handling, environment validation, and cookie parsing.
+
+## End-to-end tests
+
+With the migrated API running at `http://127.0.0.1:8000`, install Chromium once and run the
+real-browser flow:
+
+```powershell
+npx playwright install chromium
+npm run test:e2e
+```
+
+The suite starts Vite automatically and covers registration, logout/login, rotating-session
+restoration, and task creation, editing, completion, filtering, search, and deletion. Override
+`E2E_BASE_URL`, `E2E_API_ORIGIN`, or `VITE_API_BASE_URL` only when testing an equivalent stack.
+
+The production image builds the client with `/api/v1` and serves it through unprivileged Nginx,
+which proxies `/api/` to FastAPI on the same origin. See the repository's
+[operations guide](../docs/OPERATIONS.md) for the supported deployment contract.

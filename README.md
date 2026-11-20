@@ -2,7 +2,7 @@
 
 A production-quality full-stack task management application built with React, FastAPI, and PostgreSQL.
 
-## Planned stack
+## Stack
 
 - Frontend: React, Vite, TypeScript, and Tailwind CSS
 - Backend: Python, FastAPI, SQLAlchemy, and Alembic
@@ -18,8 +18,9 @@ task dashboard backed by the FastAPI task API. Users can create, search, filter,
 edit, complete, reopen, and delete their own tasks. Task edits and deletions use ETags to prevent
 one browser from silently overwriting a newer change from another session.
 
-The remaining milestone is release hardening: end-to-end browser coverage, deployment manifests,
-continuous integration, and the production operations guide.
+Release hardening is also in place: real-stack Playwright coverage, GitHub Actions CI, automated
+dependency updates, hardened non-root containers, a migration-gated production Compose profile,
+and a production operations runbook.
 
 ## Structure
 
@@ -28,6 +29,8 @@ continuous integration, and the production operations guide.
 |-- frontend/
 |-- backend/
 |-- docs/
+|-- .github/
+|-- compose.production.yml
 |-- compose.yml
 `-- README.md
 ```
@@ -125,6 +128,7 @@ npm run typecheck
 npm test
 npm run test:coverage
 npm run build
+npm run test:e2e
 ```
 
 Backend checks run from `backend/` in a supported Python environment:
@@ -152,11 +156,26 @@ Use the password and username from your root `.env`, URL-encoding the password w
 necessary. Never point `TASK_API_TEST_DATABASE_URL` at development, staging, or production
 data.
 
+The Playwright suite expects the migrated API at `http://127.0.0.1:8000`; its configuration starts
+the Vite frontend automatically. Install Chromium once with `npx playwright install chromium`.
+
+## Production deployment
+
+The reference production deployment serves the static frontend and `/api/` from one origin,
+keeps PostgreSQL and FastAPI on an internal network, applies migrations before API startup, and
+runs the application containers as non-root with read-only filesystems. Copy
+`production.env.example` outside the repository, replace every placeholder, and place a TLS edge
+in front of the loopback-bound web service.
+
+See the [production operations guide](docs/OPERATIONS.md) for deployment, secrets, migrations,
+health checks, backup and restore, monitoring, incident response, rollback, and scaling guidance.
+
 ## Security notes
 
 - Never commit `.env` files or real credentials.
 - Local services bind to the loopback interface by default.
-- The API rejects unsafe production defaults at startup.
+- The API rejects unsafe production defaults, documented placeholder secrets, wildcard hosts,
+  insecure cookies, and non-HTTPS production CORS origins at startup.
 - Authentication secrets in the examples are placeholders and must be replaced.
 - Passwords use Argon2id; raw refresh tokens are kept in HttpOnly cookies and only their
   SHA-256 digests are stored in PostgreSQL.
@@ -166,5 +185,5 @@ data.
   limiter before public deployment.
 - Task updates and deletions replay the exact server-issued ETag in `If-Match`; `412` conflicts
   require an explicit user decision and are never overwritten automatically.
-
-Deployment documentation will be expanded during the release-hardening milestone.
+- CI runs frontend, backend, PostgreSQL integration, migration-parity, audit, and real-browser
+  checks on every pull request and push to `main`.

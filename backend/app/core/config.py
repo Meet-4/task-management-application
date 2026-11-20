@@ -1,5 +1,6 @@
 from functools import lru_cache
 from typing import Literal, Self
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -45,6 +46,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_security_configuration(self) -> Self:
+        jwt_secret = self.jwt_secret_key.get_secret_value()
+
         if self.database_url.startswith("postgresql://"):
             self.database_url = self.database_url.replace(
                 "postgresql://", "postgresql+asyncpg://", 1
@@ -52,7 +55,7 @@ class Settings(BaseSettings):
         elif not self.database_url.startswith("postgresql+asyncpg://"):
             raise ValueError("DATABASE_URL must use PostgreSQL with the asyncpg driver")
 
-        if len(self.jwt_secret_key.get_secret_value()) < 32:
+        if len(jwt_secret) < 32:
             raise ValueError("JWT_SECRET_KEY must contain at least 32 characters")
 
         if self.cookie_samesite == "none" and not self.cookie_secure:
@@ -61,14 +64,26 @@ class Settings(BaseSettings):
         if self.environment == "production":
             if self.debug:
                 raise ValueError("DEBUG must be disabled in production")
-            if self.database_url == DEFAULT_DATABASE_URL:
+            if (
+                self.database_url == DEFAULT_DATABASE_URL
+                or "replace-with" in self.database_url.lower()
+            ):
                 raise ValueError("DATABASE_URL must be replaced in production")
-            if self.jwt_secret_key.get_secret_value() == DEFAULT_JWT_SECRET:
+            if jwt_secret == DEFAULT_JWT_SECRET or "replace-with" in jwt_secret.lower():
                 raise ValueError("JWT_SECRET_KEY must be replaced in production")
             if not self.cookie_secure:
                 raise ValueError("Secure cookies are required in production")
             if "*" in self.cors_origins:
                 raise ValueError("Wildcard CORS origins are forbidden in production")
+            if "*" in self.trusted_hosts:
+                raise ValueError("Wildcard trusted hosts are forbidden in production")
+            if any(
+                (parts := urlsplit(origin)).scheme.lower() != "https"
+                or not parts.netloc
+                or bool(parts.path or parts.query or parts.fragment)
+                for origin in self.cors_origins
+            ):
+                raise ValueError("Production CORS origins must use HTTPS")
 
         return self
 

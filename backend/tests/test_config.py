@@ -44,6 +44,28 @@ def test_rejects_default_jwt_secret_in_production() -> None:
         )
 
 
+def test_rejects_documented_placeholder_secrets_in_production() -> None:
+    with pytest.raises(ValidationError, match="DATABASE_URL must be replaced"):
+        Settings(
+            _env_file=None,
+            environment="production",
+            database_url=(
+                "postgresql+asyncpg://app:replace-with-a-random-password@database:5432/app"
+            ),
+            jwt_secret_key="a-production-secret-that-is-at-least-32-characters",
+            cookie_secure=True,
+        )
+
+    with pytest.raises(ValidationError, match="JWT_SECRET_KEY must be replaced"):
+        Settings(
+            _env_file=None,
+            environment="production",
+            database_url="postgresql+asyncpg://app:secret@database:5432/app",
+            jwt_secret_key="replace-with-at-least-32-random-characters",
+            cookie_secure=True,
+        )
+
+
 def test_requires_secure_cookies_in_production() -> None:
     with pytest.raises(ValidationError, match="Secure cookies are required in production"):
         Settings(
@@ -64,6 +86,46 @@ def test_rejects_wildcard_cors_with_production_credentials() -> None:
             cookie_secure=True,
             cors_origins=["*"],
         )
+
+
+def test_rejects_wildcard_trusted_hosts_in_production() -> None:
+    with pytest.raises(ValidationError, match="Wildcard trusted hosts"):
+        Settings(
+            _env_file=None,
+            environment="production",
+            database_url="postgresql+asyncpg://app:secret@database:5432/app",
+            jwt_secret_key="a-production-secret-that-is-at-least-32-characters",
+            cookie_secure=True,
+            cors_origins=[],
+            trusted_hosts=["*"],
+        )
+
+
+def test_requires_https_cors_origins_in_production() -> None:
+    with pytest.raises(ValidationError, match="CORS origins must use HTTPS"):
+        Settings(
+            _env_file=None,
+            environment="production",
+            database_url="postgresql+asyncpg://app:secret@database:5432/app",
+            jwt_secret_key="a-production-secret-that-is-at-least-32-characters",
+            cookie_secure=True,
+            cors_origins=["http://tasks.example.com"],
+            trusted_hosts=["tasks.example.com"],
+        )
+
+
+def test_accepts_same_origin_production_configuration() -> None:
+    settings = Settings(
+        _env_file=None,
+        environment="production",
+        database_url="postgresql+asyncpg://app:secret@database:5432/app",
+        jwt_secret_key="a-production-secret-that-is-at-least-32-characters",
+        cookie_secure=True,
+        cors_origins=[],
+        trusted_hosts=["tasks.example.com"],
+    )
+
+    assert settings.environment == "production"
 
 
 def test_rejects_insecure_cross_site_cookie() -> None:

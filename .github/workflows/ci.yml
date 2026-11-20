@@ -1,0 +1,234 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check formatting
+        run: npm run format:check
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Check types
+        run: npm run typecheck
+
+      - name: Run tests with coverage
+        run: npm run test:coverage -- --reporter=dot
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
+
+  backend:
+    name: Backend quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install dependencies
+        run: python -m pip install -e ".[dev]"
+
+      - name: Check dependency consistency
+        run: python -m pip check
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Check types
+        run: mypy app tests
+
+      - name: Run unit tests
+        run: pytest -m "not integration"
+
+      - name: Audit dependencies
+        run: pip-audit --skip-editable
+
+  backend-integration:
+    name: PostgreSQL integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: task_management_test
+          POSTGRES_USER: task_app
+          POSTGRES_PASSWORD: ci-test-password-not-a-secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U task_app -d task_management_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TASK_API_ENVIRONMENT: test
+      TASK_API_DATABASE_URL: postgresql+asyncpg://task_app:ci-test-password-not-a-secret@127.0.0.1:5432/task_management_test
+      TASK_API_TEST_DATABASE_URL: postgresql+asyncpg://task_app:ci-test-password-not-a-secret@127.0.0.1:5432/task_management_test
+      TASK_API_JWT_SECRET_KEY: ci-only-signing-key-with-more-than-32-characters
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install dependencies
+        run: python -m pip install -e ".[dev]"
+
+      - name: Apply migrations
+        run: alembic upgrade head
+
+      - name: Verify model and migration parity
+        run: alembic check
+
+      - name: Run full suite with coverage
+        run: pytest --cov=app --cov-report=term-missing
+
+  end-to-end:
+    name: Browser end-to-end
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: task_management_e2e_test
+          POSTGRES_USER: task_app
+          POSTGRES_PASSWORD: ci-e2e-password-not-a-secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U task_app -d task_management_e2e_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CI: "true"
+      E2E_API_ORIGIN: http://127.0.0.1:8000
+      TASK_API_ENVIRONMENT: test
+      TASK_API_DATABASE_URL: postgresql+asyncpg://task_app:ci-e2e-password-not-a-secret@127.0.0.1:5432/task_management_e2e_test
+      TASK_API_JWT_SECRET_KEY: ci-e2e-signing-key-with-more-than-32-characters
+      TASK_API_CORS_ORIGINS: '["http://127.0.0.1:5173"]'
+      TASK_API_TRUSTED_HOSTS: '["127.0.0.1","localhost"]'
+      VITE_API_BASE_URL: http://127.0.0.1:8000/api/v1
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: python -m pip install -e .
+
+      - name: Install Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Apply migrations
+        working-directory: backend
+        run: alembic upgrade head
+
+      - name: Start API
+        working-directory: backend
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 \
+            > "${RUNNER_TEMP}/task-api.log" 2>&1 &
+
+      - name: Wait for API readiness
+        run: >-
+          curl --fail --silent --show-error --retry 30 --retry-delay 1
+          --retry-connrefused http://127.0.0.1:8000/health/ready
+
+      - name: Run real-stack browser tests
+        working-directory: frontend
+        run: npm run test:e2e
+
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-failure-${{ github.run_attempt }}
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+            ${{ runner.temp }}/task-api.log
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,0 +1,138 @@
+name: task-management-production
+
+x-api-environment: &api-environment
+  TASK_API_ENVIRONMENT: production
+  TASK_API_DEBUG: "false"
+  TASK_API_LOG_LEVEL: ${TASK_API_LOG_LEVEL:-INFO}
+  TASK_API_API_DOCS_ENABLED: "false"
+  TASK_API_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-task_app}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the production environment file}@postgres:5432/${POSTGRES_DB:-task_management}
+  TASK_API_CORS_ORIGINS: "[]"
+  TASK_API_TRUSTED_HOSTS: ${TASK_API_TRUSTED_HOSTS:?Set TASK_API_TRUSTED_HOSTS to a JSON list containing the public hostname and loopback addresses}
+  TASK_API_JWT_SECRET_KEY: ${TASK_API_JWT_SECRET_KEY:?Set a random TASK_API_JWT_SECRET_KEY of at least 32 characters}
+  TASK_API_COOKIE_SECURE: "true"
+  TASK_API_COOKIE_SAMESITE: lax
+
+x-api-security: &api-security
+  init: true
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=16m
+
+services:
+  postgres:
+    image: postgres:17-alpine@sha256:a77aa70e641402a21411b92b721c58d10f23b50ae5fdd2333efd22d166e1e5f7
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-task_management}
+      POSTGRES_USER: ${POSTGRES_USER:-task_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the production environment file}
+      POSTGRES_INITDB_ARGS: --data-checksums --encoding=UTF8
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - backend
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    stop_grace_period: 60s
+
+  migrate:
+    <<: *api-security
+    build:
+      context: ./backend
+    image: task-management-api:${TASK_APP_VERSION:-local}
+    restart: "no"
+    command:
+      - alembic
+      - upgrade
+      - head
+    environment: *api-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - backend
+
+  api:
+    <<: *api-security
+    build:
+      context: ./backend
+    image: task-management-api:${TASK_APP_VERSION:-local}
+    restart: unless-stopped
+    environment: *api-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    expose:
+      - "8000"
+    networks:
+      - backend
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    stop_grace_period: 30s
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: /api/v1
+    image: task-management-web:${TASK_APP_VERSION:-local}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+      - /var/cache/nginx:rw,noexec,nosuid,size=16m
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}:8080"
+    networks:
+      - edge
+      - backend
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - --no-verbose
+        - --tries=1
+        - --spider
+        - http://127.0.0.1:8080/healthz
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    stop_grace_period: 15s
+
+networks:
+  edge:
+  backend:
+    internal: true
+
+volumes:
+  postgres_data:
+    name: ${POSTGRES_VOLUME_NAME:-task-management-production-postgres-data}

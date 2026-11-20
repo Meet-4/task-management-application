@@ -47,6 +47,10 @@ See [`../docs/API.md`](../docs/API.md) for the complete HTTP contract and produc
 checklist. Before public deployment, configure shared rate limiting for registration and
 login at a gateway or distributed store.
 
+Production mode also rejects development or documented placeholder secrets, insecure cookies,
+wildcard trusted hosts, wildcard CORS, and non-HTTPS CORS origins. The reference deployment uses
+same-origin browser traffic and therefore disables CORS entirely.
+
 ## Task API
 
 Authenticated task routes are mounted at `/api/v1/tasks`:
@@ -124,3 +128,12 @@ pytest -m integration
 Replace the sample credentials with the values in the root `.env` and URL-encode special
 characters in the password. Never use a development, staging, or production database for
 this test.
+
+## Production operations
+
+The backend image is built in two stages, runs as a non-root user, and contains only runtime
+dependencies plus Alembic migrations. The production Compose profile runs `alembic upgrade head`
+as a one-shot gate before starting the API.
+
+See [`../docs/OPERATIONS.md`](../docs/OPERATIONS.md) for the complete deployment, backup, restore,
+monitoring, incident-response, and rollback procedures.

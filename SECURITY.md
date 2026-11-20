@@ -12,13 +12,14 @@ or personal data in a public issue.
 - The API refuses known development database, JWT, and cookie defaults in production.
 - Local services bind to the loopback interface unless explicitly reconfigured.
 - Backend dependencies are scanned with `pip-audit`.
-- Production frontend dependencies are scanned with `npm audit --omit=dev`.
+- Frontend dependencies are scanned with `npm audit` in CI.
 
-## Tracked upstream development-tool advisory
+## Dependency maintenance
 
-As of 2026-11-18, current Vite and Vitest releases transitively use
-`picomatch` 4.0.7, for which GitHub reports an unpatched ReDoS advisory
-([GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)).
-The package is development-only, is not included in the static production
-bundle, and the Vite server is bound to loopback. The lockfile should be
-updated as soon as a patched upstream release is available.
+GitHub Actions runs `npm audit` and `pip-audit`, and Dependabot checks npm,
+Python, Actions, Compose, and both Dockerfiles each month. The previously
+tracked picomatch advisory
+([GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf))
+was withdrawn on 2026-11-18 because the reported behavior was not a security
+issue. Keep the lockfile and base images updated through reviewed dependency
+pull requests.
