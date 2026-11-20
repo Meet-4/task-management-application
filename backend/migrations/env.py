@@ -4,13 +4,13 @@ import asyncio
 from logging.config import fileConfig
 from pathlib import Path
 
-import app.models  # noqa: F401  # Register all mapped models with Base.metadata.
 from alembic import context
-from app.db.base import Base
 from sqlalchemy import URL, Connection, make_url, pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
+import app.models  # noqa: F401  # Register all mapped models with Base.metadata.
 from app.core.config import Settings
+from app.db.base import Base
 
 config = context.config
 

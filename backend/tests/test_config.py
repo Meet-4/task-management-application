@@ -1,7 +1,16 @@
+import os
+
 import pytest
 from pydantic import ValidationError
 
 from app.core.config import Settings
+
+
+@pytest.fixture(autouse=True)
+def isolate_task_api_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in tuple(os.environ):
+        if name.startswith("TASK_API_"):
+            monkeypatch.delenv(name)
 
 
 def test_rejects_non_postgresql_database_url() -> None:
