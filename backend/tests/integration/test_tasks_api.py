@@ -374,6 +374,66 @@ def test_list_supports_pagination_filters_literal_search_and_sorting(
 
 
 @pytest.mark.integration
+def test_search_ranks_title_matches_and_preserves_filters_sorting_and_ownership(
+    task_client: TestClient,
+) -> None:
+    access_token, _ = _register(task_client)
+    _create_task(task_client, access_token, title="Architecture plan")
+    _create_task(task_client, access_token, title="Architecture roadmap")
+    _create_task(
+        task_client,
+        access_token,
+        title="Review notes",
+        description="architecture",
+        priority="high",
+    )
+    _create_task(task_client, access_token, title="Production deployment checklist")
+
+    other_token, _ = _register(
+        task_client,
+        email="search-other-owner@example.com",
+        display_name="Search Other Owner",
+    )
+    _create_task(task_client, other_token, title="Architecture secret")
+
+    ranked = _list_payload(
+        task_client,
+        access_token,
+        params={"search": "architecture", "sort_by": "title", "sort_order": "asc"},
+    )
+    ranked_items = cast(list[dict[str, object]], ranked["items"])
+    assert ranked["total"] == 3
+    assert [item["title"] for item in ranked_items] == [
+        "Architecture plan",
+        "Architecture roadmap",
+        "Review notes",
+    ]
+
+    filtered = _list_payload(
+        task_client,
+        access_token,
+        params={"search": "architecture", "priority": "high"},
+    )
+    filtered_items = cast(list[dict[str, object]], filtered["items"])
+    assert filtered["total"] == 1
+    assert filtered_items[0]["title"] == "Review notes"
+
+    paginated = _list_payload(
+        task_client,
+        access_token,
+        params={"search": "architecture", "page": 2, "page_size": 1},
+    )
+    assert paginated["total"] == 3
+    assert paginated["pages"] == 3
+    assert len(cast(list[dict[str, object]], paginated["items"])) == 1
+
+    morphology = _list_payload(task_client, access_token, params={"search": "deploying"})
+    morphology_items = cast(list[dict[str, object]], morphology["items"])
+    assert morphology["total"] == 1
+    assert morphology_items[0]["title"] == "Production deployment checklist"
+
+
+@pytest.mark.integration
 def test_detail_and_all_mutations_are_strictly_owner_scoped(task_client: TestClient) -> None:
     owner_token, _ = _register(task_client)
     task, task_etag = _create_task(task_client, owner_token, title="Private task")

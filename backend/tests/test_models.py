@@ -13,6 +13,7 @@ from sqlalchemy import (
     Table,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import configure_mappers
 
 from app.db.base import Base
@@ -91,6 +92,25 @@ def test_task_query_indexes_are_owner_scoped() -> None:
     assert ("owner_id", "updated_at") in indexes.values()
     due_index = next(index for index in task_table.indexes if index.name == "ix_tasks_owner_due_at")
     assert due_index.dialect_options["postgresql"]["where"] is not None
+
+
+def test_task_search_vector_is_stored_and_gin_indexed() -> None:
+    task_table = cast(Table, Task.__table__)
+    search_column = task_table.c.search_vector
+    search_index = next(
+        index for index in task_table.indexes if index.name == "ix_tasks_search_vector"
+    )
+
+    assert isinstance(search_column.type, TSVECTOR)
+    assert search_column.nullable is False
+    assert search_column.computed is not None
+    assert search_column.computed.persisted is True
+    expression = str(search_column.computed.sqltext)
+    assert "setweight(to_tsvector('english'::regconfig" in expression
+    assert "coalesce(title, '')" in expression
+    assert "coalesce(description, '')" in expression
+    assert tuple(search_index.columns.keys()) == ("search_vector",)
+    assert search_index.dialect_options["postgresql"]["using"] == "gin"
 
 
 def test_auth_sessions_support_cascade_and_single_use_rotation() -> None:

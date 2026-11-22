@@ -27,6 +27,8 @@ class SchemaSnapshot(TypedDict):
     triggers: set[str]
     functions: set[str]
     task_indexes: set[tuple[str, ...]]
+    task_search_generation: str | None
+    task_search_index_definition: str | None
     task_owner_delete_rule: str | None
     session_user_delete_rule: str | None
 
@@ -97,6 +99,28 @@ def _inspect_schema(connection: Connection) -> SchemaSnapshot:
         for index in inspector.get_indexes("tasks")
         if index["column_names"] is not None
     }
+    task_search_generation = connection.scalar(
+        text(
+            """
+            SELECT is_generated || ':' || generation_expression
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'tasks'
+              AND column_name = 'search_vector'
+            """
+        )
+    )
+    task_search_index_definition = connection.scalar(
+        text(
+            """
+            SELECT indexdef
+            FROM pg_catalog.pg_indexes
+            WHERE schemaname = 'public'
+              AND tablename = 'tasks'
+              AND indexname = 'ix_tasks_search_vector'
+            """
+        )
+    )
 
     task_owner_fk = next(
         foreign_key
@@ -115,6 +139,8 @@ def _inspect_schema(connection: Connection) -> SchemaSnapshot:
         "triggers": triggers,
         "functions": functions,
         "task_indexes": task_indexes,
+        "task_search_generation": task_search_generation,
+        "task_search_index_definition": task_search_index_definition,
         "task_owner_delete_rule": task_owner_fk["options"].get("ondelete"),
         "session_user_delete_rule": session_user_fk["options"].get("ondelete"),
     }
@@ -215,6 +241,30 @@ async def _exercise_database_contract(database_url: str) -> None:
             assert task["status"] == "todo"
             assert task["priority"] == "medium"
             assert task["version"] == 1
+            initial_search_match = await connection.scalar(
+                text(
+                    """
+                    SELECT search_vector @@ websearch_to_tsquery('english', 'database contract')
+                    FROM tasks
+                    WHERE id = :task_id
+                    """
+                ),
+                {"task_id": task["id"]},
+            )
+            updated_search_match = await connection.scalar(
+                text(
+                    """
+                    UPDATE tasks
+                    SET title = 'Ship searchable release',
+                        description = 'Generated documents update automatically'
+                    WHERE id = :task_id
+                    RETURNING search_vector @@ websearch_to_tsquery('english', 'searchable release')
+                    """
+                ),
+                {"task_id": task["id"]},
+            )
+            assert initial_search_match is True
+            assert updated_search_match is True
             assert session["id"] is not None
             assert session["family_id"] is not None
             assert updated_at is not None
@@ -258,6 +308,12 @@ def test_initial_migration_round_trip(monkeypatch: pytest.MonkeyPatch) -> None:
         assert any(columns[:2] == ("owner_id", "status") for columns in snapshot["task_indexes"])
         assert ("owner_id", "due_at") in snapshot["task_indexes"]
         assert ("owner_id", "updated_at") in snapshot["task_indexes"]
+        assert ("search_vector",) in snapshot["task_indexes"]
+        assert snapshot["task_search_generation"] is not None
+        assert snapshot["task_search_generation"].startswith("ALWAYS:")
+        assert "setweight(to_tsvector" in snapshot["task_search_generation"]
+        assert snapshot["task_search_index_definition"] is not None
+        assert "USING gin (search_vector)" in snapshot["task_search_index_definition"]
         assert snapshot["task_owner_delete_rule"] == "CASCADE"
         assert snapshot["session_user_delete_rule"] == "CASCADE"
 

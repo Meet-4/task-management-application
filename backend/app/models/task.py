@@ -6,6 +6,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     CheckConstraint,
+    Computed,
     DateTime,
     Enum,
     ForeignKey,
@@ -16,6 +17,7 @@ from sqlalchemy import (
     Uuid,
     text,
 )
+from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -46,6 +48,7 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             postgresql_where=text("due_at IS NOT NULL"),
         ),
         Index("ix_tasks_owner_updated_at", "owner_id", "updated_at"),
+        Index("ix_tasks_search_vector", "search_vector", postgresql_using="gin"),
     )
 
     owner_id: Mapped[UUID] = mapped_column(
@@ -83,6 +86,15 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
         default=1,
         server_default=text("1"),
+    )
+    search_vector: Mapped[str] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "setweight(to_tsvector('english'::regconfig, coalesce(title, '')), 'A') || "
+            "setweight(to_tsvector('english'::regconfig, coalesce(description, '')), 'B')",
+            persisted=True,
+        ),
+        nullable=False,
     )
 
     owner: Mapped[User] = relationship(back_populates="tasks", lazy="raise")
