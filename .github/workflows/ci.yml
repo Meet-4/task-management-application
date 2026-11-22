@@ -2,7 +2,6 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
 
 permissions:
@@ -144,6 +143,22 @@ jobs:
 
       - name: Run full suite with coverage
         run: pytest --cov=app --cov-report=term-missing
+
+  production-images:
+    name: Production images
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build API image
+        run: docker build --file backend/Dockerfile --tag task-management-api:ci backend
+
+      - name: Build web image
+        run: docker build --file frontend/Dockerfile --tag task-management-web:ci frontend
 
   end-to-end:
     name: Browser end-to-end
