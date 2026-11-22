@@ -11,6 +11,7 @@ from app.api.router import api_router
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.db.session import create_db_engine, create_session_factory
+from app.middleware.auth_rate_limit import AuthRateLimitMiddleware
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -42,6 +43,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     application.state.settings = application_settings
+
+    application.add_middleware(
+        AuthRateLimitMiddleware,
+        enabled=application_settings.auth_rate_limit_enabled,
+        login_requests=application_settings.auth_rate_limit_login_requests,
+        login_window_seconds=application_settings.auth_rate_limit_login_window_seconds,
+        register_requests=application_settings.auth_rate_limit_register_requests,
+        register_window_seconds=application_settings.auth_rate_limit_register_window_seconds,
+        forgot_password_requests=application_settings.auth_rate_limit_forgot_password_requests,
+        forgot_password_window_seconds=(
+            application_settings.auth_rate_limit_forgot_password_window_seconds
+        ),
+        max_keys=application_settings.auth_rate_limit_max_keys,
+    )
 
     if application_settings.cors_origins:
         application.add_middleware(

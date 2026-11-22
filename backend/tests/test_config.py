@@ -33,6 +33,19 @@ def test_rejects_short_jwt_signing_secret() -> None:
         Settings(_env_file=None, jwt_secret_key="too-short")
 
 
+def test_auth_rate_limit_defaults_are_enabled_and_bounded() -> None:
+    settings = Settings(_env_file=None)
+
+    assert settings.auth_rate_limit_enabled is True
+    assert settings.auth_rate_limit_login_requests == 10
+    assert settings.auth_rate_limit_register_requests == 10
+    assert settings.auth_rate_limit_forgot_password_requests == 5
+    assert settings.auth_rate_limit_max_keys == 10_000
+
+    with pytest.raises(ValidationError, match="greater than or equal to 1"):
+        Settings(_env_file=None, auth_rate_limit_login_requests=0)
+
+
 def test_rejects_insecure_production_defaults() -> None:
     with pytest.raises(ValidationError, match="DATABASE_URL must be replaced"):
         Settings(_env_file=None, environment="production", cookie_secure=True)

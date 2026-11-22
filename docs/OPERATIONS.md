@@ -28,7 +28,8 @@ a host-level TLS proxy can be the only public listener.
 - A DNS name and TLS termination in front of the loopback web port.
 - Encrypted, off-host storage for database backups.
 - A log collector for container stdout/stderr.
-- A shared gateway or distributed rate limiter for public login and registration traffic.
+- A shared gateway or distributed rate limiter for public authentication traffic. The API's
+  in-memory limiter is an additional per-process defense, not a cross-replica control.
 
 The TLS edge must preserve the public `Host`, overwrite `X-Forwarded-For` and
 `X-Forwarded-Proto`, redirect HTTP to HTTPS, and add HSTS on HTTPS responses. Do not add HSTS to
@@ -49,6 +50,11 @@ The production profile enforces secure cookies, disables API documentation, disa
 CORS, runs the API and web containers with read-only filesystems and dropped Linux capabilities,
 and starts them as non-root users. Because browser traffic is same-origin, production CORS origins
 are empty. Add an explicit origin only if a separately hosted trusted client genuinely requires it.
+
+Authentication limits are configured with the `TASK_API_AUTH_RATE_LIMIT_*` values in
+`production.env.example`. They use the direct client address seen by the API and deliberately do
+not trust user-supplied forwarding headers. Keep the TLS edge's shared limiter enabled: each API
+process has its own bounded in-memory window, and restarting a process clears its counters.
 
 ## First deployment
 

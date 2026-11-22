@@ -41,6 +41,19 @@ class Settings(BaseSettings):
     access_token_ttl_minutes: int = Field(default=15, ge=5, le=60)
     refresh_token_ttl_days: int = Field(default=30, ge=1, le=90)
 
+    auth_rate_limit_enabled: bool = True
+    auth_rate_limit_login_requests: int = Field(default=10, ge=1, le=1_000)
+    auth_rate_limit_login_window_seconds: int = Field(default=60, ge=1, le=3_600)
+    auth_rate_limit_register_requests: int = Field(default=10, ge=1, le=1_000)
+    auth_rate_limit_register_window_seconds: int = Field(default=300, ge=1, le=3_600)
+    auth_rate_limit_forgot_password_requests: int = Field(default=5, ge=1, le=1_000)
+    auth_rate_limit_forgot_password_window_seconds: int = Field(
+        default=300,
+        ge=1,
+        le=3_600,
+    )
+    auth_rate_limit_max_keys: int = Field(default=10_000, ge=100, le=1_000_000)
+
     cookie_secure: bool = False
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"
 
