@@ -28,7 +28,7 @@
     "@biomejs/biome": "2.6.8",
     "@playwright/test": "^1.65.1",
     "@tailwindcss/vite": "^4.0.0",
-    "@testing-library/jest-dom": "^6.0.0",
+    "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.0.0",
     "@testing-library/user-event": "^14.0.0",
     "@types/node": "^24.0.0",
