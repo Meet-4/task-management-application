@@ -37,6 +37,7 @@ from app.services.auth import (
     reset_password,
     rotate_refresh_session,
 )
+from app.services.email import DueTodayDigestTask
 
 TEST_DATABASE_ENV = "TASK_API_TEST_DATABASE_URL"
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -82,6 +83,15 @@ class CapturingMailer:
     def __init__(self) -> None:
         self.messages: list[CapturedPasswordReset] = []
 
+    async def send_due_today_digest(
+        self,
+        *,
+        recipient: str,
+        display_name: str,
+        tasks: list[DueTodayDigestTask],
+    ) -> None:
+        """Unused by auth tests; satisfies the Mailer protocol."""
+
     async def send_password_reset(
         self,
         *,
@@ -99,6 +109,16 @@ class CapturingMailer:
 
 
 class FailingMailer:
+    async def send_due_today_digest(
+        self,
+        *,
+        recipient: str,
+        display_name: str,
+        tasks: list[DueTodayDigestTask],
+    ) -> None:
+        """Unused by auth tests; satisfies the Mailer protocol."""
+        raise RuntimeError("simulated delivery failure")
+
     async def send_password_reset(
         self,
         *,

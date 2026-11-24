@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any, NoReturn
 from uuid import UUID
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
-from app.models import Task
+from app.models import Task, TaskStatus
 from app.schemas.task import SortOrder, TaskCreate, TaskQuery, TaskSortBy, TaskUpdate
+
+RESTORE_WINDOW = timedelta(minutes=5)
+"""How long after a soft delete the task can still be restored."""
 
 
 class TaskServiceError(Exception):
@@ -28,6 +32,10 @@ class TaskVersionConflictError(TaskServiceError):
         self.current_version = current_version
 
 
+class TaskRestoreExpiredError(TaskServiceError):
+    """Raised when a deleted task can no longer be restored."""
+
+
 @dataclass(frozen=True, slots=True)
 class TaskPage:
     tasks: list[Task]
@@ -42,7 +50,7 @@ def _escape_like(value: str) -> str:
 
 
 def _task_filters(owner_id: UUID, query: TaskQuery) -> tuple[list[Any], Any | None]:
-    filters: list[Any] = [Task.owner_id == owner_id]
+    filters: list[Any] = [Task.owner_id == owner_id, Task.deleted_at.is_(None)]
     search_rank: Any | None = None
     if query.status is not None:
         filters.append(Task.status == query.status)
@@ -93,6 +101,7 @@ async def create_task(
         status=data.status,
         priority=data.priority,
         due_at=data.due_at,
+        remind_me=data.remind_me,
     )
     session.add(task)
     try:
@@ -112,7 +121,13 @@ async def get_task(
 ) -> Task:
     """Return one owner-visible task without revealing other users' IDs."""
 
-    task = await session.scalar(select(Task).where(Task.id == task_id, Task.owner_id == owner_id))
+    task = await session.scalar(
+        select(Task).where(
+            Task.id == task_id,
+            Task.owner_id == owner_id,
+            Task.deleted_at.is_(None),
+        )
+    )
     if task is None:
         raise TaskNotFoundError
     return task
@@ -167,7 +182,11 @@ async def _raise_write_failure(
     task_id: UUID,
 ) -> NoReturn:
     current_version = await session.scalar(
-        select(Task.version).where(Task.id == task_id, Task.owner_id == owner_id)
+        select(Task.version).where(
+            Task.id == task_id,
+            Task.owner_id == owner_id,
+            Task.deleted_at.is_(None),
+        )
     )
     await session.rollback()
     if current_version is None:
@@ -216,22 +235,26 @@ async def delete_task(
     owner_id: UUID,
     task_id: UUID,
     expected_version: int,
-) -> None:
-    """Atomically delete an owner-visible task at the expected version."""
+    now: datetime | None = None,
+) -> Task:
+    """Soft-delete an owner-visible task at the expected version."""
 
+    deleted_at = (now or datetime.now(UTC)).astimezone(UTC)
     statement = (
-        delete(Task)
+        update(Task)
         .where(
             Task.id == task_id,
             Task.owner_id == owner_id,
             Task.version == expected_version,
+            Task.deleted_at.is_(None),
         )
-        .returning(Task.id)
+        .values(deleted_at=deleted_at, version=Task.version + 1)
+        .returning(Task)
         .execution_options(synchronize_session=False)
     )
     try:
-        deleted_id = (await session.scalars(statement)).one_or_none()
-        if deleted_id is None:
+        task = (await session.scalars(statement)).one_or_none()
+        if task is None:
             await _raise_write_failure(session, owner_id=owner_id, task_id=task_id)
         await session.commit()
     except (TaskNotFoundError, TaskVersionConflictError):
@@ -239,3 +262,107 @@ async def delete_task(
     except Exception:
         await session.rollback()
         raise
+    return task
+
+
+def restore_window_expired(deleted_at: datetime, now: datetime) -> bool:
+    """Report whether the restore window has passed for one deletion."""
+
+    return now.astimezone(UTC) - deleted_at.astimezone(UTC) > RESTORE_WINDOW
+
+
+async def _raise_restore_failure(
+    session: AsyncSession,
+    *,
+    owner_id: UUID,
+    task_id: UUID,
+    now: datetime,
+) -> NoReturn:
+    deleted_state = (
+        await session.execute(
+            select(Task.deleted_at, Task.version).where(
+                Task.id == task_id,
+                Task.owner_id == owner_id,
+                Task.deleted_at.is_not(None),
+            )
+        )
+    ).one_or_none()
+    await session.rollback()
+    if deleted_state is None:
+        raise TaskNotFoundError
+    deleted_at, current_version = deleted_state
+    if deleted_at is None or current_version is None:
+        raise TaskNotFoundError
+    if restore_window_expired(deleted_at, now):
+        raise TaskRestoreExpiredError
+    raise TaskVersionConflictError(current_version)
+
+
+async def restore_task(
+    session: AsyncSession,
+    *,
+    owner_id: UUID,
+    task_id: UUID,
+    expected_version: int,
+    now: datetime | None = None,
+) -> Task:
+    """Restore a recently soft-deleted task at the expected version."""
+
+    restored_at = (now or datetime.now(UTC)).astimezone(UTC)
+    statement = (
+        update(Task)
+        .where(
+            Task.id == task_id,
+            Task.owner_id == owner_id,
+            Task.deleted_at.is_not(None),
+            Task.deleted_at >= restored_at - RESTORE_WINDOW,
+            Task.version == expected_version,
+        )
+        .values(deleted_at=None, version=Task.version + 1)
+        .returning(Task)
+        .execution_options(synchronize_session=False)
+    )
+    try:
+        task = (await session.scalars(statement)).one_or_none()
+        if task is None:
+            await _raise_restore_failure(
+                session, owner_id=owner_id, task_id=task_id, now=restored_at
+            )
+        await session.commit()
+    except (TaskNotFoundError, TaskVersionConflictError, TaskRestoreExpiredError):
+        raise
+    except Exception:
+        await session.rollback()
+        raise
+    return task
+
+
+def due_today_bounds(now: datetime) -> tuple[datetime, datetime]:
+    """Return the inclusive-exclusive UTC bounds of `now`'s calendar day."""
+
+    day_start = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    return day_start, day_start + timedelta(days=1)
+
+
+async def list_due_today_tasks(
+    session: AsyncSession,
+    *,
+    owner_id: UUID,
+    due_from: datetime,
+    due_to: datetime,
+) -> list[Task]:
+    """List a user's open, reminder-opted tasks due in the given window."""
+
+    statement = (
+        select(Task)
+        .where(
+            Task.owner_id == owner_id,
+            Task.deleted_at.is_(None),
+            Task.remind_me.is_(True),
+            Task.status != TaskStatus.DONE,
+            Task.due_at >= due_from,
+            Task.due_at < due_to,
+        )
+        .order_by(Task.due_at.asc(), Task.id.asc())
+    )
+    return list((await session.scalars(statement)).all())

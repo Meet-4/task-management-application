@@ -4,6 +4,7 @@ import {
   draftToUpdateInput,
   dueFilterQuery,
   hasTaskChanges,
+  isDueToday,
   isOverdue,
   localDateTimeToIso,
   taskToDraft,
@@ -12,12 +13,14 @@ import {
 
 const task: Task = {
   createdAt: '2026-11-19T10:00:00Z',
+  deletedAt: null,
   description: 'Original description',
   dueAt: '2027-01-15T04:00:00Z',
   etag: '"opaque"',
   id: 'task-id',
   ownerId: 'owner-id',
   priority: 'medium',
+  remindMe: false,
   status: 'todo',
   title: 'Original title',
   updatedAt: '2026-11-19T10:00:00Z',
@@ -38,6 +41,7 @@ describe('task form conversion', () => {
         description: '   ',
         dueAtLocal: '',
         priority: 'high',
+        remindMe: false,
         status: 'in_progress',
         title: '  Ship release  ',
       }),
@@ -75,6 +79,21 @@ describe('task form conversion', () => {
   it('rejects invalid local due dates', () => {
     expect(() => localDateTimeToIso('not-a-date')).toThrow(/valid due date/i);
   });
+
+  it('omits remind_me by default and sends it only when it changes', () => {
+    expect(draftToCreateInput({ ...taskToDraft(task), title: 'New task' })).not.toHaveProperty(
+      'remindMe',
+    );
+
+    const update = draftToUpdateInput(task, { ...taskToDraft(task), remindMe: true });
+    expect(update).toEqual({ remindMe: true });
+
+    const unchanged = draftToUpdateInput(
+      { ...task, remindMe: true },
+      taskToDraft({ ...task, remindMe: true }),
+    );
+    expect(hasTaskChanges(unchanged)).toBe(false);
+  });
 });
 
 describe('task date helpers', () => {
@@ -91,5 +110,21 @@ describe('task date helpers', () => {
     const now = new Date('2027-01-16T00:00:00Z');
     expect(isOverdue(task, now)).toBe(true);
     expect(isOverdue({ ...task, status: 'done' }, now)).toBe(false);
+  });
+
+  it('flags tasks due on the current local day', () => {
+    const now = new Date('2027-01-15T18:30:00');
+    const dueLaterToday = { ...task, dueAt: now.toISOString() };
+    const dueTomorrow = { ...task, dueAt: new Date(now.getTime() + 48 * 3_600_000).toISOString() };
+    const overdueToday = {
+      ...task,
+      dueAt: new Date(now.getTime() - 6 * 3_600_000).toISOString(),
+    };
+
+    expect(isDueToday(dueLaterToday, now)).toBe(true);
+    expect(isDueToday(overdueToday, now)).toBe(true);
+    expect(isDueToday(dueTomorrow, now)).toBe(false);
+    expect(isDueToday({ ...dueLaterToday, status: 'done' }, now)).toBe(false);
+    expect(isDueToday({ ...task, dueAt: null }, now)).toBe(false);
   });
 });

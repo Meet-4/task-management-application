@@ -25,12 +25,14 @@ vi.mock('../auth/AuthContext', () => ({
 
 const task = (overrides: Record<string, unknown> = {}) => ({
   created_at: '2026-11-18T09:00:00Z',
+  deleted_at: null,
   description: 'Confirm all dashboard interactions',
   due_at: null,
   etag: '"task-1-v1"',
   id: 'task-1',
   owner_id: 'user-1',
   priority: 'high',
+  remind_me: false,
   status: 'todo',
   title: 'Ship dashboard',
   updated_at: '2026-11-18T10:00:00Z',
@@ -167,8 +169,12 @@ describe('TaskDashboardPage', () => {
         return currentTask;
       }
       if (path === '/tasks/task-1' && init?.method === 'DELETE') {
-        currentTask = null;
-        return null;
+        currentTask = task({
+          deleted_at: '2026-11-18T11:00:00Z',
+          etag: '"task-1-v3"',
+          version: 3,
+        });
+        return currentTask;
       }
       throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${path}`);
     });
@@ -193,6 +199,93 @@ describe('TaskDashboardPage', () => {
     await waitFor(() => expect(matchingCalls('/tasks/task-1', 'DELETE')).toHaveLength(1));
     const [, deleteInit] = matchingCalls('/tasks/task-1', 'DELETE')[0] ?? [];
     expect(deleteInit?.headers).toEqual({ 'If-Match': '"task-1-v2"' });
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+  });
+
+  it('deletes, offers an undo, and restores with the deleted ETag', async () => {
+    const user = userEvent.setup();
+    const deleted = task({
+      deleted_at: '2026-11-18T11:00:00Z',
+      etag: '"task-1-v2"',
+      version: 2,
+    });
+    const restored = task({ etag: '"task-1-v3"', version: 3 });
+    let deletedYet = false;
+    let restoredYet = false;
+    authMocks.request.mockImplementation(async (path, init) => {
+      if (path.startsWith('/tasks?')) {
+        if (restoredYet) {
+          return taskList([restored]);
+        }
+        return taskList(deletedYet ? [] : [task()]);
+      }
+      if (path === '/tasks/task-1' && init?.method === 'DELETE') {
+        deletedYet = true;
+        return deleted;
+      }
+      if (path === '/tasks/task-1/restore' && init?.method === 'POST') {
+        restoredYet = true;
+        return restored;
+      }
+      throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${path}`);
+    });
+
+    renderDashboard();
+    await screen.findByRole('heading', { name: 'Ship dashboard' });
+    await user.click(screen.getByRole('button', { name: 'Delete Ship dashboard' }));
+    await user.click(screen.getByRole('button', { name: 'Delete task' }));
+
+    expect(await screen.findByText(/restore it for the next 5 minutes/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo delete' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole('heading', { name: 'Ship dashboard' })).not.toBeInTheDocument(),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Undo delete' }));
+
+    await waitFor(() => expect(matchingCalls('/tasks/task-1/restore', 'POST')).toHaveLength(1));
+    const [, restoreInit] = matchingCalls('/tasks/task-1/restore', 'POST')[0] ?? [];
+    expect(restoreInit?.headers).toEqual({ 'If-Match': '"task-1-v2"' });
+    expect(await screen.findByRole('heading', { name: 'Ship dashboard' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Undo delete' })).not.toBeInTheDocument(),
+    );
+  });
+
+  it('clears the undo banner when the restore window has expired', async () => {
+    const user = userEvent.setup();
+    const deleted = task({
+      deleted_at: '2026-11-18T11:00:00Z',
+      etag: '"task-1-v2"',
+      version: 2,
+    });
+    let deletedYet = false;
+    authMocks.request.mockImplementation(async (path, init) => {
+      if (path.startsWith('/tasks?')) {
+        return taskList(deletedYet ? [] : [task()]);
+      }
+      if (path === '/tasks/task-1' && init?.method === 'DELETE') {
+        deletedYet = true;
+        return deleted;
+      }
+      if (path === '/tasks/task-1/restore' && init?.method === 'POST') {
+        throw new ApiError('This task can no longer be restored', 410);
+      }
+      throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${path}`);
+    });
+
+    renderDashboard();
+    await screen.findByRole('heading', { name: 'Ship dashboard' });
+    await user.click(screen.getByRole('button', { name: 'Delete Ship dashboard' }));
+    await user.click(screen.getByRole('button', { name: 'Delete task' }));
+
+    expect(await screen.findByText(/restore it for the next 5 minutes/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Undo delete' }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Undo delete' })).not.toBeInTheDocument(),
+    );
+    expect(await screen.findByText(/restore window has closed/i)).toBeInTheDocument();
   });
 
   it('preserves an edit draft on conflict and requires an explicit retry', async () => {

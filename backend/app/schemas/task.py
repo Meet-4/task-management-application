@@ -59,6 +59,7 @@ class TaskCreate(BaseModel):
     status: TaskStatus = TaskStatus.TODO
     priority: TaskPriority = TaskPriority.MEDIUM
     due_at: datetime | None = None
+    remind_me: bool = False
 
     _trim_title = field_validator("title", mode="before")(_strip_required_text)
     _trim_description = field_validator("description", mode="before")(_strip_optional_description)
@@ -73,6 +74,7 @@ class TaskUpdate(BaseModel):
     status: TaskStatus | None = None
     priority: TaskPriority | None = None
     due_at: datetime | None = None
+    remind_me: bool | None = None
 
     _trim_title = field_validator("title", mode="before")(_strip_required_text)
     _trim_description = field_validator("description", mode="before")(_strip_optional_description)
@@ -122,6 +124,8 @@ class TaskResponse(BaseModel):
     status: TaskStatus
     priority: TaskPriority
     due_at: datetime | None
+    deleted_at: datetime | None
+    remind_me: bool
     version: int = Field(ge=1)
     created_at: datetime
     updated_at: datetime
@@ -140,3 +144,10 @@ class TaskListResponse(BaseModel):
     page: int = Field(ge=1)
     page_size: int = Field(ge=1, le=100)
     pages: int = Field(ge=0)
+
+
+class DueTodayDigestResponse(BaseModel):
+    """Summary of one cron-triggered due-today digest delivery."""
+
+    task_count: int = Field(ge=0)
+    emailed: bool

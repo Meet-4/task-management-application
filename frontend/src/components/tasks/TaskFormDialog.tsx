@@ -304,6 +304,30 @@ export function TaskFormDialog({ onClose, onSave, task }: TaskFormDialogProps) {
                 The time is interpreted in your current timezone.
               </p>
             </div>
+
+            <label
+              className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-sm leading-6"
+              htmlFor="task-remind-me"
+            >
+              <input
+                checked={draft.remindMe}
+                className="mt-0.5 size-5 shrink-0 accent-indigo-600 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                id="task-remind-me"
+                name="task-remind-me"
+                onChange={(event) =>
+                  setDraft((current) => ({ ...current, remindMe: event.target.checked }))
+                }
+                type="checkbox"
+              />
+              <span>
+                <span className="block font-bold text-slate-900">
+                  Email me a reminder on the day it is due
+                </span>
+                <span className="text-slate-600">
+                  Include this task in your due-today digest email.
+                </span>
+              </span>
+            </label>
           </div>
         </div>
 

@@ -13,6 +13,8 @@ const task = (overrides: Partial<Task> = {}): Task => ({
   status: 'todo',
   priority: 'high',
   dueAt: '2026-11-30T09:00:00Z',
+  deletedAt: null,
+  remindMe: false,
   version: 1,
   createdAt: '2026-11-18T09:00:00Z',
   updatedAt: '2026-11-18T10:00:00Z',
