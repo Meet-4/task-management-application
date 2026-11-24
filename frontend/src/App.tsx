@@ -3,8 +3,11 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 
 import { useAuth } from './auth/AuthContext';
 import { Brand } from './components/Brand';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
+import { SecuritySettingsPage } from './pages/SecuritySettingsPage';
 import { TaskDashboardPage } from './pages/TaskDashboardPage';
 
 function SessionBoundary({ children }: { children: ReactNode }) {
@@ -90,10 +93,27 @@ export function App() {
           }
         />
         <Route
+          path="/forgot-password"
+          element={
+            <PublicOnly>
+              <ForgotPasswordPage />
+            </PublicOnly>
+          }
+        />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route
           path="/app"
           element={
             <Protected>
               <TaskDashboardPage />
+            </Protected>
+          }
+        />
+        <Route
+          path="/settings/security"
+          element={
+            <Protected>
+              <SecuritySettingsPage />
             </Protected>
           }
         />

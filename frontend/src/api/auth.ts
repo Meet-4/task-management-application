@@ -26,6 +26,22 @@ export interface RegisterInput extends LoginInput {
   displayName: string;
 }
 
+export interface ChangePasswordInput {
+  currentPassword: string;
+  newPassword: string;
+}
+
+export interface ForgotPasswordInput {
+  email: string;
+}
+
+export interface ResetPasswordInput {
+  newPassword: string;
+  token: string;
+}
+
+export type AuthenticatedRequest = <T>(path: string, init?: RequestInit) => Promise<T>;
+
 interface AuthResponse {
   access_token: string;
   expires_in: number;
@@ -89,6 +105,37 @@ export async function register(input: RegisterInput): Promise<AuthSession> {
     method: 'POST',
   });
   return toSession(response);
+}
+
+export async function forgotPassword(input: ForgotPasswordInput): Promise<void> {
+  await apiRequest<unknown>('/auth/password/forgot', {
+    body: JSON.stringify({ email: input.email }),
+    method: 'POST',
+  });
+}
+
+export async function resetPassword(input: ResetPasswordInput): Promise<void> {
+  await apiRequest<unknown>('/auth/password/reset', {
+    body: JSON.stringify({ new_password: input.newPassword, token: input.token }),
+    method: 'POST',
+  });
+}
+
+export async function changePassword(
+  request: AuthenticatedRequest,
+  input: ChangePasswordInput,
+): Promise<void> {
+  await request<unknown>('/auth/password/change', {
+    body: JSON.stringify({
+      current_password: input.currentPassword,
+      new_password: input.newPassword,
+    }),
+    method: 'POST',
+  });
+}
+
+export async function logoutAllDevices(request: AuthenticatedRequest): Promise<void> {
+  await request<unknown>('/auth/logout-all', { method: 'POST' });
 }
 
 let refreshInFlight: Promise<AuthSession | null> | null = null;

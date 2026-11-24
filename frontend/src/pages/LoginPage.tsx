@@ -1,9 +1,10 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 
-import { errorMessage } from '../api/http';
+import { ApiError, errorMessage } from '../api/http';
 import { useAuth } from '../auth/AuthContext';
 import { InlineAlert } from '../components/InlineAlert';
+import { InlineNotice } from '../components/InlineNotice';
 import { PasswordField } from '../components/PasswordField';
 import { AuthLayout } from '../layouts/AuthLayout';
 
@@ -12,13 +13,26 @@ interface LocationState {
 }
 
 export function LoginPage() {
-  const { login } = useAuth();
+  const { authNotice, login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const locationState = location.state as LocationState | null;
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryAfter, setRetryAfter] = useState(0);
+
+  useEffect(() => {
+    if (retryAfter <= 0) {
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setRetryAfter((seconds) => Math.max(0, seconds - 1)),
+      1_000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [retryAfter]);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -26,10 +40,14 @@ export function LoginPage() {
     setSubmitting(true);
     try {
       await login({ email: email.trim(), password });
-      const state = location.state as LocationState | null;
-      navigate(state?.from?.startsWith('/') ? state.from : '/app', { replace: true });
+      navigate(locationState?.from?.startsWith('/') ? locationState.from : '/app', {
+        replace: true,
+      });
     } catch (caught) {
       setError(errorMessage(caught, 'Unable to sign in. Please try again.'));
+      if (caught instanceof ApiError && caught.status === 429 && caught.retryAfterSeconds) {
+        setRetryAfter(caught.retryAfterSeconds);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -46,6 +64,7 @@ export function LoginPage() {
       </p>
 
       <form className="mt-8 space-y-5" onSubmit={(event) => void submit(event)}>
+        {authNotice ? <InlineNotice message={authNotice} tone="success" /> : null}
         {error ? <InlineAlert message={error} /> : null}
 
         <div>
@@ -56,7 +75,7 @@ export function LoginPage() {
             autoComplete="email"
             className="min-h-12 w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-base text-slate-950 shadow-sm transition placeholder:text-slate-400 hover:border-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-4 focus:ring-indigo-100"
             id="email"
-            maxLength={254}
+            maxLength={320}
             onChange={(event) => setEmail(event.target.value)}
             placeholder="you@example.com"
             required
@@ -70,7 +89,12 @@ export function LoginPage() {
             <label className="block text-sm font-bold text-slate-800" htmlFor="password">
               Password
             </label>
-            <span className="text-sm text-slate-500">Up to 128 characters</span>
+            <Link
+              className="text-sm font-bold text-indigo-700 underline-offset-4 hover:underline"
+              to="/forgot-password"
+            >
+              Forgot password?
+            </Link>
           </div>
           <PasswordField
             autoComplete="current-password"
@@ -82,10 +106,10 @@ export function LoginPage() {
 
         <button
           className="flex min-h-12 w-full items-center justify-center rounded-xl bg-indigo-600 px-5 py-3 text-base font-bold text-white shadow-lg shadow-indigo-200 transition hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:cursor-not-allowed disabled:opacity-65"
-          disabled={submitting}
+          disabled={submitting || retryAfter > 0}
           type="submit"
         >
-          {submitting ? 'Signing in…' : 'Sign in'}
+          {submitting ? 'Signing in…' : retryAfter > 0 ? `Try again in ${retryAfter}s` : 'Sign in'}
         </button>
       </form>
 

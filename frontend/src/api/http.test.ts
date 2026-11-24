@@ -1,4 +1,4 @@
-import { ApiError, apiRequest, errorMessage } from './http';
+import { ApiError, apiRequest, errorMessage, parseRetryAfter } from './http';
 
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn());
@@ -46,6 +46,21 @@ describe('apiRequest', () => {
     });
   });
 
+  it('exposes bounded Retry-After metadata on API errors', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: 'Too many attempts' }), {
+        headers: { 'Content-Type': 'application/json', 'Retry-After': '99999' },
+        status: 429,
+      }),
+    );
+
+    await expect(apiRequest('/auth/login')).rejects.toMatchObject({
+      message: 'Too many attempts',
+      retryAfterSeconds: 3_600,
+      status: 429,
+    });
+  });
+
   it('uses validation issue messages and handles malformed JSON', async () => {
     vi.mocked(fetch)
       .mockResolvedValueOnce(
@@ -77,6 +92,19 @@ describe('apiRequest', () => {
     );
     const [, init] = vi.mocked(fetch).mock.calls[0] ?? [];
     expect(new Headers(init?.headers).has('Content-Type')).toBe(false);
+  });
+});
+
+describe('parseRetryAfter', () => {
+  it('accepts delta seconds and HTTP dates while rejecting invalid or elapsed values', () => {
+    const now = Date.parse('2026-11-23T10:00:00Z');
+
+    expect(parseRetryAfter('42', now)).toBe(42);
+    expect(parseRetryAfter('Sun, 23 Nov 2026 10:00:03 GMT', now)).toBe(3);
+    expect(parseRetryAfter('0', now)).toBeNull();
+    expect(parseRetryAfter('Sun, 23 Nov 2026 09:59:59 GMT', now)).toBeNull();
+    expect(parseRetryAfter('not-a-date', now)).toBeNull();
+    expect(parseRetryAfter(null, now)).toBeNull();
   });
 });
 

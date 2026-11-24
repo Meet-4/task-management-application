@@ -11,22 +11,31 @@ import {
 
 import {
   type AuthSession,
+  type ChangePasswordInput,
   type LoginInput,
   type RegisterInput,
+  type ResetPasswordInput,
   type User,
+  changePassword as changePasswordRequest,
   login as loginRequest,
   logout as logoutRequest,
+  logoutAllDevices as logoutAllDevicesRequest,
   refreshSession,
   register as registerRequest,
+  resetPassword as resetPasswordRequest,
 } from '../api/auth';
 import { ApiError, apiRequest } from '../api/http';
 
 type AuthStatus = 'authenticated' | 'anonymous' | 'error' | 'loading';
 
 interface AuthContextValue {
+  authNotice: string | null;
+  changePassword: (input: ChangePasswordInput) => Promise<void>;
   login: (input: LoginInput) => Promise<void>;
   logout: () => Promise<void>;
+  logoutAllDevices: () => Promise<void>;
   register: (input: RegisterInput) => Promise<void>;
+  resetPassword: (input: ResetPasswordInput) => Promise<void>;
   request: <T>(path: string, init?: RequestInit) => Promise<T>;
   retrySession: () => Promise<void>;
   status: AuthStatus;
@@ -44,7 +53,9 @@ const withBearer = (init: RequestInit, accessToken: string): RequestInit => {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<AuthSession | null>(null);
   const [status, setStatus] = useState<AuthStatus>('loading');
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const tokenRef = useRef<string | null>(null);
+  const generationRef = useRef(0);
 
   const applySession = useCallback((nextSession: AuthSession | null) => {
     tokenRef.current = nextSession?.accessToken ?? null;
@@ -52,25 +63,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus(nextSession ? 'authenticated' : 'anonymous');
   }, []);
 
+  const replaceSession = useCallback(
+    (nextSession: AuthSession | null) => {
+      generationRef.current += 1;
+      applySession(nextSession);
+    },
+    [applySession],
+  );
+
   const restoreSession = useCallback(async () => {
+    const generation = generationRef.current;
     setStatus('loading');
     try {
-      applySession(await refreshSession());
+      const restored = await refreshSession();
+      if (generation === generationRef.current) {
+        applySession(restored);
+      }
     } catch {
-      setStatus('error');
+      if (generation === generationRef.current) {
+        setStatus('error');
+      }
     }
   }, [applySession]);
 
   useEffect(() => {
     let active = true;
+    const generation = generationRef.current;
     void refreshSession()
       .then((nextSession) => {
-        if (active) {
+        if (active && generation === generationRef.current) {
           applySession(nextSession);
         }
       })
       .catch(() => {
-        if (active) {
+        if (active && generation === generationRef.current) {
           setStatus('error');
         }
       });
@@ -86,12 +112,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     let active = true;
+    const generation = generationRef.current;
     const refreshAt = Math.max(0, session.expiresAt - Date.now() - 60_000);
     const timer = window.setTimeout(
       () => {
         void refreshSession()
           .then((nextSession) => {
-            if (active) {
+            if (active && generation === generationRef.current) {
               applySession(nextSession);
             }
           })
@@ -110,30 +137,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(
     async (input: LoginInput) => {
-      applySession(await loginRequest(input));
+      setAuthNotice(null);
+      const nextSession = await loginRequest(input);
+      replaceSession(nextSession);
     },
-    [applySession],
+    [replaceSession],
   );
 
   const register = useCallback(
     async (input: RegisterInput) => {
-      applySession(await registerRequest(input));
+      setAuthNotice(null);
+      const nextSession = await registerRequest(input);
+      replaceSession(nextSession);
     },
-    [applySession],
+    [replaceSession],
   );
 
   const logout = useCallback(async () => {
     await logoutRequest();
-    applySession(null);
-  }, [applySession]);
+    replaceSession(null);
+  }, [replaceSession]);
 
   const request = useCallback(
     async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
+      const generation = generationRef.current;
+      const ensureCurrentSession = () => {
+        if (generation !== generationRef.current) {
+          throw new ApiError('Your session has changed. Please try again.', 401);
+        }
+      };
       let accessToken = tokenRef.current;
       if (!accessToken) {
         const restored = await refreshSession();
+        ensureCurrentSession();
         if (!restored) {
-          applySession(null);
+          replaceSession(null);
           throw new ApiError('Your session has expired. Please sign in again.', 401);
         }
         applySession(restored);
@@ -141,40 +179,87 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       try {
-        return await apiRequest<T>(path, withBearer(init, accessToken));
+        const result = await apiRequest<T>(path, withBearer(init, accessToken));
+        ensureCurrentSession();
+        return result;
       } catch (error) {
+        ensureCurrentSession();
         if (!(error instanceof ApiError) || error.status !== 401) {
           throw error;
         }
 
         const newerAccessToken = tokenRef.current;
         if (newerAccessToken && newerAccessToken !== accessToken) {
-          return apiRequest<T>(path, withBearer(init, newerAccessToken));
+          const result = await apiRequest<T>(path, withBearer(init, newerAccessToken));
+          ensureCurrentSession();
+          return result;
         }
 
         const restored = await refreshSession();
+        ensureCurrentSession();
         if (!restored) {
-          applySession(null);
+          replaceSession(null);
           throw new ApiError('Your session has expired. Please sign in again.', 401);
         }
         applySession(restored);
-        return apiRequest<T>(path, withBearer(init, restored.accessToken));
+        const result = await apiRequest<T>(path, withBearer(init, restored.accessToken));
+        ensureCurrentSession();
+        return result;
       }
     },
-    [applySession],
+    [applySession, replaceSession],
+  );
+
+  const changePassword = useCallback(
+    async (input: ChangePasswordInput) => {
+      await changePasswordRequest(request, input);
+      setAuthNotice('Password changed. Sign in again with your new password.');
+      replaceSession(null);
+    },
+    [replaceSession, request],
+  );
+
+  const logoutAllDevices = useCallback(async () => {
+    await logoutAllDevicesRequest(request);
+    setAuthNotice('All sessions were signed out. Sign in again to continue.');
+    replaceSession(null);
+  }, [replaceSession, request]);
+
+  const resetPassword = useCallback(
+    async (input: ResetPasswordInput) => {
+      await resetPasswordRequest(input);
+      replaceSession(null);
+    },
+    [replaceSession],
   );
 
   const value = useMemo<AuthContextValue>(
     () => ({
+      authNotice,
+      changePassword,
       login,
       logout,
+      logoutAllDevices,
       register,
+      resetPassword,
       request,
       retrySession: restoreSession,
       status,
       user: session?.user ?? null,
     }),
-    [login, logout, register, request, restoreSession, session?.user, status],
+    [
+      authNotice,
+      changePassword,
+      login,
+      logout,
+      logoutAllDevices,
+      register,
+      resetPassword,
+      request,
+      restoreSession,
+      session?.user,
+      status,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
