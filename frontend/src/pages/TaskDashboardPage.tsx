@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { ApiError, errorMessage } from '../api/http';
@@ -17,6 +17,7 @@ import { useAuth } from '../auth/AuthContext';
 import { Brand } from '../components/Brand';
 import { CommandPalette } from '../components/CommandPalette';
 import { InlineAlert } from '../components/InlineAlert';
+import { InlineNotice } from '../components/InlineNotice';
 import { ShortcutsHelpDialog } from '../components/ShortcutsHelpDialog';
 import { DeleteTaskDialog } from '../components/tasks/DeleteTaskDialog';
 import { TaskBoard } from '../components/tasks/TaskBoard';
@@ -25,7 +26,7 @@ import { TaskFormDialog, type TaskSaveOutcome } from '../components/tasks/TaskFo
 import { TaskListSkeleton } from '../components/tasks/TaskListSkeleton';
 import { TaskPagination } from '../components/tasks/TaskPagination';
 import { TaskToolbar } from '../components/tasks/TaskToolbar';
-import { statusLabel } from '../tasks/taskUtils';
+import { formatShortDate, statusLabel } from '../tasks/taskUtils';
 import { useDashboardShortcuts } from '../tasks/useDashboardShortcuts';
 import { useTaskList, BOARD_PAGE_SIZE, LIST_PAGE_SIZE } from '../tasks/useTaskList';
 import { useTaskStatusMove } from '../tasks/useTaskStatusMove';
@@ -39,6 +40,8 @@ const initials = (displayName: string): string =>
     .map((part) => part.charAt(0).toUpperCase())
     .join('') || 'U';
 
+const NOTICE_TIMEOUT_MS = 8_000;
+
 export function TaskDashboardPage() {
   const { logout, request, user } = useAuth();
   const { view, setView } = useTaskViewPreference();
@@ -46,6 +49,7 @@ export function TaskDashboardPage() {
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState('');
+  const [recurrenceNotice, setRecurrenceNotice] = useState<string | null>(null);
   const [editorTask, setEditorTask] = useState<Task | null | undefined>(undefined);
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null);
   const [undoable, setUndoable] = useState<Task | null>(null);
@@ -85,9 +89,33 @@ export function TaskDashboardPage() {
     taskList.resetToFirstPage();
   };
 
+  useEffect(() => {
+    if (recurrenceNotice === null) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setRecurrenceNotice(null), NOTICE_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [recurrenceNotice]);
+
   if (!user) {
     return null;
   }
+
+  const announceReschedule = async (nextTaskId: string | null, title: string) => {
+    if (nextTaskId === null) {
+      return;
+    }
+    try {
+      const regenerated = await getTask(request, nextTaskId);
+      setRecurrenceNotice(
+        regenerated.dueAt
+          ? `${title} rescheduled to ${formatShortDate(regenerated.dueAt)}.`
+          : `${title} rescheduled.`,
+      );
+    } catch {
+      setRecurrenceNotice(`${title} rescheduled.`);
+    }
+  };
 
   const signOut = async () => {
     setError(null);
@@ -129,7 +157,7 @@ export function TaskDashboardPage() {
 
     setTaskBusy(editorTask.id, true);
     try {
-      const updated = await updateTask(
+      const { nextTaskId, task: updated } = await updateTask(
         request,
         editorTask.id,
         etagOverride ?? editorTask.etag,
@@ -138,6 +166,9 @@ export function TaskDashboardPage() {
       taskList.replaceTask(updated);
       taskList.reload();
       setAnnouncement(`Updated ${updated.title}.`);
+      if (nextTaskId !== null) {
+        await announceReschedule(nextTaskId, updated.title);
+      }
       return { kind: 'saved', task: updated };
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 412) {
@@ -170,7 +201,7 @@ export function TaskDashboardPage() {
     setTaskBusy(task.id, true);
     setError(null);
     try {
-      const updated = await updateTask(request, task.id, task.etag, {
+      const { nextTaskId, task: updated } = await updateTask(request, task.id, task.etag, {
         status: task.status === 'done' ? 'todo' : 'done',
       });
       taskList.replaceTask(updated);
@@ -180,6 +211,9 @@ export function TaskDashboardPage() {
           ? `Marked ${updated.title} complete.`
           : `Reopened ${updated.title}.`,
       );
+      if (nextTaskId !== null) {
+        await announceReschedule(nextTaskId, updated.title);
+      }
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 412) {
         try {
@@ -318,6 +352,20 @@ export function TaskDashboardPage() {
             </span>
             <Link
               className="inline-flex size-10 items-center justify-center gap-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 sm:w-auto sm:px-4"
+              to="/stats"
+            >
+              <svg aria-hidden="true" className="size-5" viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M4.5 19.5V10m5 9.5V4.5m5 15v-7m5 7v-11"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeWidth="1.8"
+                />
+              </svg>
+              <span className="sr-only sm:not-sr-only">Stats</span>
+            </Link>
+            <Link
+              className="inline-flex size-10 items-center justify-center gap-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 sm:w-auto sm:px-4"
               to="/settings/security"
             >
               <svg aria-hidden="true" className="size-5" viewBox="0 0 24 24" fill="none">
@@ -347,6 +395,11 @@ export function TaskDashboardPage() {
         {error ? (
           <div className="mb-6">
             <InlineAlert message={error} />
+          </div>
+        ) : null}
+        {recurrenceNotice !== null ? (
+          <div className="mb-6">
+            <InlineNotice message={recurrenceNotice} tone="success" />
           </div>
         ) : null}
 

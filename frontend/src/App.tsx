@@ -9,6 +9,7 @@ import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { SecuritySettingsPage } from './pages/SecuritySettingsPage';
 import { TaskDashboardPage } from './pages/TaskDashboardPage';
+import { TaskStatsPage } from './pages/TaskStatsPage';
 
 function SessionBoundary({ children }: { children: ReactNode }) {
   const { retrySession, status } = useAuth();
@@ -106,6 +107,14 @@ export function App() {
           element={
             <Protected>
               <TaskDashboardPage />
+            </Protected>
+          }
+        />
+        <Route
+          path="/stats"
+          element={
+            <Protected>
+              <TaskStatsPage />
             </Protected>
           }
         />

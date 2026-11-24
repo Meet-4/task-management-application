@@ -1,5 +1,6 @@
 export type TaskStatus = 'done' | 'in_progress' | 'todo';
 export type TaskPriority = 'high' | 'low' | 'medium';
+export type TaskRecurrence = 'daily' | 'monthly' | 'none' | 'weekly';
 export type TaskSortBy = 'created_at' | 'due_at' | 'title' | 'updated_at';
 export type SortOrder = 'asc' | 'desc';
 
@@ -12,6 +13,7 @@ export interface Task {
   description: string | null;
   status: TaskStatus;
   priority: TaskPriority;
+  recurrence: TaskRecurrence;
   dueAt: string | null;
   deletedAt: string | null;
   remindMe: boolean;
@@ -19,6 +21,24 @@ export interface Task {
   createdAt: string;
   updatedAt: string;
   etag: string;
+}
+
+export interface TaskUpdateResult {
+  nextTaskId: string | null;
+  task: Task;
+}
+
+export interface TaskStatsActivityDay {
+  completed: number;
+  day: string;
+}
+
+export interface TaskStats {
+  completionRate30d: number;
+  currentStreak: number;
+  activity7d: TaskStatsActivityDay[];
+  overdueCount: number;
+  openByPriority: { high: number; low: number; medium: number };
 }
 
 export interface TaskList {
@@ -46,6 +66,7 @@ export interface TaskCreateInput {
   description?: string | null;
   status?: TaskStatus;
   priority?: TaskPriority;
+  recurrence?: TaskRecurrence;
   dueAt?: string | null;
   remindMe?: boolean;
 }
@@ -55,12 +76,14 @@ export interface TaskUpdateInput {
   description?: string | null;
   status?: TaskStatus;
   priority?: TaskPriority;
+  recurrence?: TaskRecurrence;
   dueAt?: string | null;
   remindMe?: boolean;
 }
 
 const taskStatuses = new Set<TaskStatus>(['done', 'in_progress', 'todo']);
 const taskPriorities = new Set<TaskPriority>(['high', 'low', 'medium']);
+const taskRecurrences = new Set<TaskRecurrence>(['daily', 'monthly', 'none', 'weekly']);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -84,6 +107,8 @@ function mapTask(value: unknown): Task {
     !taskStatuses.has(value.status as TaskStatus) ||
     typeof value.priority !== 'string' ||
     !taskPriorities.has(value.priority as TaskPriority) ||
+    typeof value.recurrence !== 'string' ||
+    !taskRecurrences.has(value.recurrence as TaskRecurrence) ||
     !isNullableString(value.due_at) ||
     !isNullableString(value.deleted_at) ||
     !isBoolean(value.remind_me) ||
@@ -103,6 +128,7 @@ function mapTask(value: unknown): Task {
     description: value.description,
     status: value.status as TaskStatus,
     priority: value.priority as TaskPriority,
+    recurrence: value.recurrence as TaskRecurrence,
     dueAt: value.due_at,
     deletedAt: value.deleted_at,
     remindMe: value.remind_me,
@@ -110,6 +136,51 @@ function mapTask(value: unknown): Task {
     createdAt: value.created_at,
     updatedAt: value.updated_at,
     etag: value.etag,
+  };
+}
+
+function mapTaskStats(value: unknown): TaskStats {
+  if (
+    !isRecord(value) ||
+    typeof value.completion_rate_30d !== 'number' ||
+    !Number.isFinite(value.completion_rate_30d) ||
+    value.completion_rate_30d < 0 ||
+    value.completion_rate_30d > 100 ||
+    !isNonNegativeInteger(value.current_streak) ||
+    !isNonNegativeInteger(value.overdue_count) ||
+    !Array.isArray(value.activity_7d) ||
+    value.activity_7d.length !== 7
+  ) {
+    throw new Error('Task API returned invalid statistics.');
+  }
+
+  const activity = value.activity_7d.map((day: unknown) => {
+    if (!isRecord(day) || typeof day.day !== 'string' || !isNonNegativeInteger(day.completed)) {
+      throw new Error('Task API returned invalid statistics.');
+    }
+    return { completed: day.completed, day: day.day };
+  });
+
+  const priorities = value.open_by_priority;
+  if (
+    !isRecord(priorities) ||
+    !isNonNegativeInteger(priorities.low) ||
+    !isNonNegativeInteger(priorities.medium) ||
+    !isNonNegativeInteger(priorities.high)
+  ) {
+    throw new Error('Task API returned invalid statistics.');
+  }
+
+  return {
+    completionRate30d: value.completion_rate_30d,
+    currentStreak: value.current_streak,
+    overdueCount: value.overdue_count,
+    activity7d: activity,
+    openByPriority: {
+      high: priorities.high,
+      low: priorities.low,
+      medium: priorities.medium,
+    },
   };
 }
 
@@ -142,6 +213,7 @@ function taskPayload(input: TaskCreateInput | TaskUpdateInput): Record<string, u
   if (input.description !== undefined) payload.description = input.description;
   if (input.status !== undefined) payload.status = input.status;
   if (input.priority !== undefined) payload.priority = input.priority;
+  if (input.recurrence !== undefined) payload.recurrence = input.recurrence;
   if (input.dueAt !== undefined) payload.due_at = input.dueAt;
   if (input.remindMe !== undefined) payload.remind_me = input.remindMe;
   return payload;
@@ -186,18 +258,29 @@ export async function createTask(
   return mapTask(response);
 }
 
+export async function getTaskStats(request: AuthenticatedRequest): Promise<TaskStats> {
+  return mapTaskStats(await request<unknown>('/tasks/stats'));
+}
+
 export async function updateTask(
   request: AuthenticatedRequest,
   taskId: string,
   etag: string,
   input: TaskUpdateInput,
-): Promise<Task> {
-  const response = await request<unknown>(`/tasks/${encodeURIComponent(taskId)}`, {
+): Promise<TaskUpdateResult> {
+  const value: unknown = await request<unknown>(`/tasks/${encodeURIComponent(taskId)}`, {
     body: JSON.stringify(taskPayload(input)),
     headers: { 'If-Match': etag },
     method: 'PATCH',
   });
-  return mapTask(response);
+  if (!isRecord(value)) {
+    throw new Error('Task API returned an invalid task representation.');
+  }
+  const nextTaskId = value.next_task_id;
+  if (nextTaskId !== null && typeof nextTaskId !== 'string') {
+    throw new Error('Task API returned an invalid task representation.');
+  }
+  return { nextTaskId, task: mapTask(value) };
 }
 
 export async function deleteTask(
