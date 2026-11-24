@@ -4,6 +4,7 @@ import {
   deleteTask,
   getTask,
   listTasks,
+  restoreTask,
   taskQueryString,
   updateTask,
 } from './tasks';
@@ -16,6 +17,8 @@ const wireTask = {
   status: 'todo',
   priority: 'high',
   due_at: '2027-01-15T04:00:00Z',
+  deleted_at: null,
+  remind_me: false,
   version: 1,
   created_at: '2026-11-19T10:00:00Z',
   updated_at: '2026-11-19T10:00:00Z',
@@ -80,6 +83,8 @@ describe('Task API adapter', () => {
           status: 'todo',
           priority: 'high',
           dueAt: wireTask.due_at,
+          deletedAt: null,
+          remindMe: false,
           version: 1,
           createdAt: wireTask.created_at,
           updatedAt: wireTask.updated_at,
@@ -143,14 +148,75 @@ describe('Task API adapter', () => {
     });
   });
 
-  it('sends an exact If-Match validator for deletion', async () => {
+  it('sends an exact If-Match validator for deletion and maps the deleted task', async () => {
     const request = requestMock();
-    request.mockResolvedValueOnce(null);
+    const deleted = {
+      ...wireTask,
+      deleted_at: '2026-11-20T12:00:00Z',
+      remind_me: true,
+      version: 2,
+      etag: '"task:c700475d-8f0a-4f06-b7de-bb1754c131f7:v2"',
+    };
+    request.mockResolvedValueOnce(deleted);
 
-    await expect(deleteTask(request, wireTask.id, wireTask.etag)).resolves.toBeUndefined();
+    await expect(deleteTask(request, wireTask.id, wireTask.etag)).resolves.toMatchObject({
+      deletedAt: deleted.deleted_at,
+      remindMe: true,
+      version: 2,
+      etag: deleted.etag,
+    });
     expect(request).toHaveBeenCalledWith(`/tasks/${wireTask.id}`, {
       headers: { 'If-Match': wireTask.etag },
       method: 'DELETE',
+    });
+  });
+
+  it('restores a deleted task with the deleted representation ETag', async () => {
+    const request = requestMock();
+    const deletedEtag = '"task:c700475d-8f0a-4f06-b7de-bb1754c131f7:v2"';
+    const restored = {
+      ...wireTask,
+      deleted_at: null,
+      remind_me: true,
+      version: 3,
+      etag: '"task:c700475d-8f0a-4f06-b7de-bb1754c131f7:v3"',
+    };
+    request.mockResolvedValueOnce(restored);
+
+    await expect(restoreTask(request, wireTask.id, deletedEtag)).resolves.toMatchObject({
+      deletedAt: null,
+      remindMe: true,
+      version: 3,
+    });
+    expect(request).toHaveBeenCalledWith(`/tasks/${wireTask.id}/restore`, {
+      headers: { 'If-Match': deletedEtag },
+      method: 'POST',
+    });
+  });
+
+  it('encodes task identifiers in the restore path', async () => {
+    const request = requestMock();
+    request.mockResolvedValueOnce(wireTask);
+
+    await expect(restoreTask(request, 'task/id', wireTask.etag)).resolves.toBeDefined();
+    expect(request).toHaveBeenCalledWith('/tasks/task%2Fid/restore', {
+      headers: { 'If-Match': wireTask.etag },
+      method: 'POST',
+    });
+  });
+
+  it('sends remind_me when a create opts into reminders', async () => {
+    const request = requestMock();
+    request.mockResolvedValueOnce(wireTask);
+
+    await createTask(request, {
+      title: 'Prepare release',
+      remindMe: true,
+    });
+
+    expect(request).toHaveBeenCalledWith('/tasks', {
+      body: JSON.stringify({ title: 'Prepare release', remind_me: true }),
+      method: 'POST',
     });
   });
 

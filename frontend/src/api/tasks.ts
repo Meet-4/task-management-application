@@ -13,6 +13,8 @@ export interface Task {
   status: TaskStatus;
   priority: TaskPriority;
   dueAt: string | null;
+  deletedAt: string | null;
+  remindMe: boolean;
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -45,6 +47,7 @@ export interface TaskCreateInput {
   status?: TaskStatus;
   priority?: TaskPriority;
   dueAt?: string | null;
+  remindMe?: boolean;
 }
 
 export interface TaskUpdateInput {
@@ -53,6 +56,7 @@ export interface TaskUpdateInput {
   status?: TaskStatus;
   priority?: TaskPriority;
   dueAt?: string | null;
+  remindMe?: boolean;
 }
 
 const taskStatuses = new Set<TaskStatus>(['done', 'in_progress', 'todo']);
@@ -61,11 +65,13 @@ const taskPriorities = new Set<TaskPriority>(['high', 'low', 'medium']);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+const isNonNegativeInteger = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0;
+
 const isNullableString = (value: unknown): value is string | null =>
   value === null || typeof value === 'string';
 
-const isNonNegativeInteger = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isInteger(value) && value >= 0;
+const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
 
 function mapTask(value: unknown): Task {
   if (
@@ -79,6 +85,8 @@ function mapTask(value: unknown): Task {
     typeof value.priority !== 'string' ||
     !taskPriorities.has(value.priority as TaskPriority) ||
     !isNullableString(value.due_at) ||
+    !isNullableString(value.deleted_at) ||
+    !isBoolean(value.remind_me) ||
     !isNonNegativeInteger(value.version) ||
     value.version < 1 ||
     typeof value.created_at !== 'string' ||
@@ -96,6 +104,8 @@ function mapTask(value: unknown): Task {
     status: value.status as TaskStatus,
     priority: value.priority as TaskPriority,
     dueAt: value.due_at,
+    deletedAt: value.deleted_at,
+    remindMe: value.remind_me,
     version: value.version,
     createdAt: value.created_at,
     updatedAt: value.updated_at,
@@ -133,6 +143,7 @@ function taskPayload(input: TaskCreateInput | TaskUpdateInput): Record<string, u
   if (input.status !== undefined) payload.status = input.status;
   if (input.priority !== undefined) payload.priority = input.priority;
   if (input.dueAt !== undefined) payload.due_at = input.dueAt;
+  if (input.remindMe !== undefined) payload.remind_me = input.remindMe;
   return payload;
 }
 
@@ -193,9 +204,22 @@ export async function deleteTask(
   request: AuthenticatedRequest,
   taskId: string,
   etag: string,
-): Promise<void> {
-  await request<null>(`/tasks/${encodeURIComponent(taskId)}`, {
+): Promise<Task> {
+  const response = await request<unknown>(`/tasks/${encodeURIComponent(taskId)}`, {
     headers: { 'If-Match': etag },
     method: 'DELETE',
   });
+  return mapTask(response);
+}
+
+export async function restoreTask(
+  request: AuthenticatedRequest,
+  taskId: string,
+  etag: string,
+): Promise<Task> {
+  const response = await request<unknown>(`/tasks/${encodeURIComponent(taskId)}/restore`, {
+    headers: { 'If-Match': etag },
+    method: 'POST',
+  });
+  return mapTask(response);
 }
