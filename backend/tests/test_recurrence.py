@@ -190,6 +190,8 @@ def test_update_response_exposes_the_regenerated_task_id() -> None:
         "priority": "high",
         "recurrence": "weekly",
         "due_at": "2027-03-24T17:00:00Z",
+        "deleted_at": None,
+        "remind_me": False,
         "version": 2,
         "created_at": "2027-03-01T09:00:00Z",
         "updated_at": "2027-03-24T18:00:00Z",
