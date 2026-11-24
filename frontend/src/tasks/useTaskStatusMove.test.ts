@@ -25,6 +25,7 @@ const task = (overrides: Partial<Task> = {}): Task => ({
   dueAt: null,
   deletedAt: null,
   remindMe: false,
+  recurrence: 'none',
   version: 1,
   createdAt: '2026-11-18T09:00:00Z',
   updatedAt: '2026-11-18T10:00:00Z',
@@ -70,7 +71,7 @@ describe('useTaskStatusMove', () => {
       version: 2,
       updatedAt: '2026-11-18T11:00:00Z',
     });
-    apiMocks.updateTask.mockResolvedValue(updated);
+    apiMocks.updateTask.mockResolvedValue({ task: updated, nextTaskId: null });
     const { move, reload, removeTask, replaceTask } = setup();
 
     const outcome = await move(task(), 'in_progress');

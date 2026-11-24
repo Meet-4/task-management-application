@@ -9,6 +9,7 @@ import { TaskFormDialog, type TaskSaveOutcome } from './TaskFormDialog';
 
 const task = (overrides: Partial<Task> = {}): Task => ({
   createdAt: '2026-11-18T09:00:00Z',
+  deletedAt: null,
   description: 'Check the irrigation lines',
   dueAt: '2027-03-24T17:00:00Z',
   etag: '"task-1-v1"',
@@ -16,6 +17,7 @@ const task = (overrides: Partial<Task> = {}): Task => ({
   ownerId: 'user-1',
   priority: 'high',
   recurrence: 'none',
+  remindMe: false,
   status: 'todo',
   title: 'Water the plants',
   updatedAt: '2026-11-18T10:00:00Z',

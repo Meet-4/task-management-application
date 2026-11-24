@@ -47,10 +47,10 @@ export function useTaskStatusMove({
       replaceTask({ ...task, status });
 
       try {
-        const updated = await updateTask(request, task.id, task.etag, { status });
-        replaceTask(updated);
+        const result = await updateTask(request, task.id, task.etag, { status });
+        replaceTask(result.task);
         reload();
-        return { kind: 'moved', task: updated };
+        return { kind: 'moved', task: result.task };
       } catch (caught) {
         if (caught instanceof ApiError && caught.status === 412) {
           try {
