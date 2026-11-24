@@ -115,11 +115,13 @@ user's rows.
 | --- | --- | --- |
 | `POST` | `/api/v1/tasks` | Create a task. |
 | `GET` | `/api/v1/tasks` | List, filter, sort, and paginate tasks. |
+| `GET` | `/api/v1/tasks/stats` | Read the authenticated user's task statistics. |
 | `GET` | `/api/v1/tasks/{task_id}` | Read one task. |
 | `PATCH` | `/api/v1/tasks/{task_id}` | Partially update a task at a known version. |
 | `DELETE` | `/api/v1/tasks/{task_id}` | Delete a task at a known version. |
 
-Create requests require a title. Description, status, priority, and due date are optional:
+Create requests require a title. Description, status, priority, recurrence, and due date are
+optional:
 
 ```json
 {
@@ -127,14 +129,16 @@ Create requests require a title. Description, status, priority, and due date are
   "description": "Verify the deployment checklist",
   "status": "todo",
   "priority": "high",
+  "recurrence": "weekly",
   "due_at": "2027-01-15T09:30:00+05:30"
 }
 ```
 
 Titles are trimmed and limited to 200 characters; descriptions are trimmed and limited to
-10,000 characters. Blank descriptions become `null`. Status is one of `todo`,
-`in_progress`, or `done`, and priority is one of `low`, `medium`, or `high`. Due dates must
-include a timezone offset and are returned in UTC. Defaults are `todo` and `medium`.
+10,000 characters. Blank descriptions become `null`. Status is one of `todo`, `in_progress`,
+or `done`; priority is one of `low`, `medium`, or `high`; recurrence is one of `none`, `daily`,
+`weekly`, or `monthly` and defaults to `none`. Due dates must include a timezone offset and
+are returned in UTC. Defaults are `todo` and `medium`.
 
 A task representation includes its owner, version, timestamps, and an opaque strong entity
 tag:
@@ -147,6 +151,7 @@ tag:
   "description": "Verify the deployment checklist",
   "status": "todo",
   "priority": "high",
+  "recurrence": "none",
   "due_at": "2027-01-15T04:00:00Z",
   "version": 1,
   "created_at": "2026-11-19T10:00:00Z",
@@ -158,6 +163,61 @@ tag:
 Create, detail, and successful update responses also return this value in the `ETag`
 header. The browser may read `ETag` and `Location` through CORS. List items carry their own
 `etag` so the dashboard can mutate them without an extra detail request.
+
+### Recurring tasks
+
+When a task whose recurrence is not `none` transitions from a not-done status to `done`
+through `PATCH`, the API also creates its next instance in the same transaction and returns
+that identifier:
+
+```json
+{
+  "id": "c700475d-8f0a-4f06-b7de-bb1754c131f7",
+  "status": "done",
+  "recurrence": "weekly",
+  "next_task_id": "8bd0f3a1-9e01-4c26-8c5f-27aa38d4b6c2",
+  "...": "the completed task's remaining fields"
+}
+```
+
+The regenerated task is a fresh `todo` row with the same title, description, priority, and
+recurrence. Its due date is the completed task's original `due_at` shifted by one day, week,
+or month; when the original task had no due date, the completion time is used instead.
+Monthly shifts clamp month ends sanely, so January 31 becomes February 28. Responses for
+tasks without regeneration, and every non-recurring update, return `"next_task_id": null`.
+Read the regenerated task with `GET /api/v1/tasks/{next_task_id}` to show its due date.
+
+### Statistics
+
+`GET /api/v1/tasks/stats` aggregates the authenticated user's tasks. Completions are bucketed
+by UTC calendar day using the `updated_at` of tasks currently marked `done`:
+
+```json
+{
+  "completion_rate_30d": 66.7,
+  "current_streak": 3,
+  "activity_7d": [
+    { "day": "2027-03-18", "completed": 0 },
+    { "day": "2027-03-19", "completed": 2 },
+    { "day": "2027-03-20", "completed": 0 },
+    { "day": "2027-03-21", "completed": 4 },
+    { "day": "2027-03-22", "completed": 1 },
+    { "day": "2027-03-23", "completed": 0 },
+    { "day": "2027-03-24", "completed": 3 }
+  ],
+  "overdue_count": 2,
+  "open_by_priority": { "low": 5, "medium": 1, "high": 2 }
+}
+```
+
+- `completion_rate_30d`: tasks currently `done` with an `updated_at` in the last 30 days,
+  divided by tasks created in the last 30 days, capped at `100.0`; `0.0` when nothing was
+  created.
+- `current_streak`: consecutive UTC days, ending today or yesterday, each with at least one
+  completed task.
+- `activity_7d`: exactly seven entries, oldest to newest, each labelled with its UTC day.
+- `overdue_count`: not-done tasks whose `due_at` is in the past.
+- `open_by_priority`: not-done counts for every priority, always including all three keys.
 
 ### Listing and filtering
 
@@ -190,8 +250,8 @@ directions. The response shape is:
 ### Safe updates and deletes
 
 `PATCH` accepts any non-empty subset of the create fields. `description` and `due_at` may be
-set to `null`; title, status, and priority may not. `PATCH` and `DELETE` require the exact
-single strong validator from the latest representation:
+set to `null`; title, status, priority, and recurrence may not. `PATCH` and `DELETE` require
+the exact single strong validator from the latest representation:
 
 ```text
 If-Match: "task:c700475d-8f0a-4f06-b7de-bb1754c131f7:v1"

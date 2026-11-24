@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
-from app.models import TaskPriority, TaskStatus
+from app.models import TaskPriority, TaskRecurrence, TaskStatus
 
 
 class TaskSortBy(StrEnum):
@@ -58,6 +58,7 @@ class TaskCreate(BaseModel):
     description: str | None = Field(default=None, max_length=10000)
     status: TaskStatus = TaskStatus.TODO
     priority: TaskPriority = TaskPriority.MEDIUM
+    recurrence: TaskRecurrence = TaskRecurrence.NONE
     due_at: datetime | None = None
     remind_me: bool = False
 
@@ -73,6 +74,7 @@ class TaskUpdate(BaseModel):
     description: str | None = Field(default=None, max_length=10000)
     status: TaskStatus | None = None
     priority: TaskPriority | None = None
+    recurrence: TaskRecurrence | None = None
     due_at: datetime | None = None
     remind_me: bool | None = None
 
@@ -85,7 +87,7 @@ class TaskUpdate(BaseModel):
         if not self.model_fields_set:
             raise ValueError("at least one task field must be provided")
 
-        for field_name in ("title", "status", "priority"):
+        for field_name in ("title", "status", "priority", "recurrence"):
             if field_name in self.model_fields_set and getattr(self, field_name) is None:
                 raise ValueError(f"{field_name} cannot be null")
         return self
@@ -123,6 +125,7 @@ class TaskResponse(BaseModel):
     description: str | None
     status: TaskStatus
     priority: TaskPriority
+    recurrence: TaskRecurrence
     due_at: datetime | None
     deleted_at: datetime | None
     remind_me: bool
@@ -136,6 +139,12 @@ class TaskResponse(BaseModel):
         """Expose the item's validator so list results can be mutated safely."""
 
         return task_entity_tag(self.id, self.version)
+
+
+class TaskUpdateResponse(TaskResponse):
+    """Task representation returned by PATCH, including regeneration info."""
+
+    next_task_id: UUID | None = None
 
 
 class TaskListResponse(BaseModel):

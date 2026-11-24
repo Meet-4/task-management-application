@@ -3,6 +3,7 @@ import type {
   TaskCreateInput,
   TaskPriority,
   TaskQuery,
+  TaskRecurrence,
   TaskStatus,
   TaskUpdateInput,
 } from '../api/tasks';
@@ -14,6 +15,7 @@ export interface TaskDraft {
   dueAtLocal: string;
   priority: TaskPriority;
   remindMe: boolean;
+  recurrence: TaskRecurrence;
   status: TaskStatus;
   title: string;
 }
@@ -28,6 +30,13 @@ export const priorityLabel: Record<TaskPriority, string> = {
   high: 'High priority',
   low: 'Low priority',
   medium: 'Medium priority',
+};
+
+export const recurrenceLabel: Record<TaskRecurrence, string> = {
+  daily: 'Daily',
+  monthly: 'Monthly',
+  none: 'None',
+  weekly: 'Weekly',
 };
 
 export function toLocalDateTimeInput(isoValue: string | null): string {
@@ -59,6 +68,7 @@ export function taskToDraft(task?: Task | null): TaskDraft {
     dueAtLocal: toLocalDateTimeInput(task?.dueAt ?? null),
     priority: task?.priority ?? 'medium',
     remindMe: task?.remindMe ?? false,
+    recurrence: task?.recurrence ?? 'none',
     status: task?.status ?? 'todo',
     title: task?.title ?? '',
   };
@@ -68,6 +78,7 @@ const normalizedDraft = (draft: TaskDraft) => ({
   description: draft.description.trim() || null,
   dueAt: localDateTimeToIso(draft.dueAtLocal),
   priority: draft.priority,
+  recurrence: draft.recurrence,
   status: draft.status,
   title: draft.title.trim(),
 });
@@ -78,6 +89,7 @@ export function draftToCreateInput(draft: TaskDraft): TaskCreateInput {
     description: normalized.description,
     dueAt: normalized.dueAt,
     priority: normalized.priority,
+    recurrence: normalized.recurrence,
     status: normalized.status,
     title: normalized.title,
     ...(draft.remindMe ? { remindMe: true } : {}),
@@ -102,6 +114,9 @@ export function draftToUpdateInput(task: Task, draft: TaskDraft): TaskUpdateInpu
   }
   if (draft.remindMe !== task.remindMe) {
     update.remindMe = draft.remindMe;
+  }
+  if (normalized.recurrence !== task.recurrence) {
+    update.recurrence = normalized.recurrence;
   }
 
   if (draft.dueAtLocal !== toLocalDateTimeInput(task.dueAt)) {
@@ -166,4 +181,17 @@ const dueDateFormatter = new Intl.DateTimeFormat(undefined, {
 
 export function formatDueDate(value: string): string {
   return dueDateFormatter.format(new Date(value));
+}
+
+const shortDateFormatter = new Intl.DateTimeFormat(undefined, {
+  day: 'numeric',
+  month: 'short',
+});
+
+export function formatShortDate(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    throw new Error('Enter a valid date.');
+  }
+  return shortDateFormatter.format(date);
 }

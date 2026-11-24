@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies.auth import CurrentUser
 from app.db.session import get_db_session
+from app.schemas.stats import TaskActivityDay, TaskStatsResponse
 from app.schemas.task import (
     DueTodayDigestResponse,
     TaskCreate,
@@ -17,8 +18,10 @@ from app.schemas.task import (
     TaskQuery,
     TaskResponse,
     TaskUpdate,
+    TaskUpdateResponse,
     task_entity_tag,
 )
+from app.services import stats as task_stats
 from app.services import tasks as task_service
 from app.services.email import DueTodayDigestTask, EmailDeliveryError, Mailer
 
@@ -140,6 +143,32 @@ async def list_tasks(
 
 
 @router.get(
+    "/stats",
+    response_model=TaskStatsResponse,
+    summary="Task statistics",
+    description="Aggregated completion, streak, and backlog statistics for the authenticated user.",
+    responses={401: {"description": "Authentication required"}},
+)
+async def get_task_stats(
+    response: Response,
+    current_user: CurrentUser,
+    session: DatabaseSession,
+) -> TaskStatsResponse:
+    summary = await task_stats.get_task_stats(session, owner_id=current_user.id)
+    response.headers["Cache-Control"] = "private, no-store"
+    return TaskStatsResponse(
+        completion_rate_30d=summary.completion_rate_30d,
+        current_streak=summary.current_streak,
+        activity_7d=[
+            TaskActivityDay(day=day.isoformat(), completed=completed)
+            for day, completed in summary.activity_7d
+        ],
+        overdue_count=summary.overdue_count,
+        open_by_priority=summary.open_by_priority,
+    )
+
+
+@router.get(
     "/{task_id}",
     response_model=TaskResponse,
     summary="Get a task",
@@ -165,9 +194,12 @@ async def get_task(
 
 @router.patch(
     "/{task_id}",
-    response_model=TaskResponse,
+    response_model=TaskUpdateResponse,
     summary="Update a task",
-    description="Requires the strong ETag from the latest task representation in If-Match.",
+    description=(
+        "Requires the strong ETag from the latest task representation in If-Match. "
+        "Completing a recurring task also creates its next instance and returns that id."
+    ),
     responses={
         400: {"description": "Malformed If-Match header"},
         401: {"description": "Authentication required"},
@@ -184,10 +216,10 @@ async def update_task(
     response: Response,
     current_user: CurrentUser,
     session: DatabaseSession,
-) -> TaskResponse:
+) -> TaskUpdateResponse:
     expected_version = parse_if_match(request.headers.get("if-match"), task_id)
     try:
-        task = await task_service.update_task(
+        result = await task_service.update_task(
             session,
             owner_id=current_user.id,
             task_id=task_id,
@@ -199,8 +231,12 @@ async def update_task(
     except task_service.TaskVersionConflictError as exc:
         raise _version_conflict(task_id, exc.current_version) from exc
 
+    task = result.task
     _set_resource_headers(response, task_id=task.id, version=task.version)
-    return TaskResponse.model_validate(task)
+    return TaskUpdateResponse(
+        **TaskResponse.model_validate(task).model_dump(mode="json"),
+        next_task_id=result.next_task_id,
+    )
 
 
 @router.post(

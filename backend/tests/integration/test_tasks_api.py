@@ -212,6 +212,7 @@ def _create_task(
     description: str | None = None,
     status_value: str | None = None,
     priority: str | None = None,
+    recurrence: str | None = None,
     due_at: str | None = None,
     remind_me: bool | None = None,
 ) -> tuple[dict[str, object], str]:
@@ -222,6 +223,8 @@ def _create_task(
         request["status"] = status_value
     if priority is not None:
         request["priority"] = priority
+    if recurrence is not None:
+        request["recurrence"] = recurrence
     if due_at is not None:
         request["due_at"] = due_at
     if remind_me is not None:
@@ -989,3 +992,243 @@ def test_openapi_marks_if_match_as_required(task_client: TestClient) -> None:
         ]
         assert len(if_match_parameters) == 1
         assert if_match_parameters[0]["required"] is True
+
+
+@pytest.mark.integration
+def test_recurrence_defaults_is_none_and_validates_unknown_values(
+    task_client: TestClient,
+) -> None:
+    access_token, _ = _register(task_client)
+    body, _ = _create_task(task_client, access_token)
+    assert body["recurrence"] == "none"
+
+    invalid = task_client.post(
+        TASKS_PATH,
+        headers=_headers(access_token),
+        json={"title": "Bad cadence", "recurrence": "hourly"},
+    )
+    assert invalid.status_code == 422, invalid.text
+
+    task_id = str(body["id"])
+    null_recurrence = task_client.patch(
+        f"{TASKS_PATH}/{task_id}",
+        headers=_headers(access_token, if_match=etag_of(body)),
+        json={"recurrence": None},
+    )
+    assert null_recurrence.status_code == 422, null_recurrence.text
+
+    updated = task_client.patch(
+        f"{TASKS_PATH}/{task_id}",
+        headers=_headers(access_token, if_match=etag_of(body)),
+        json={"recurrence": "weekly"},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["recurrence"] == "weekly"
+    assert updated.json()["next_task_id"] is None
+
+
+def etag_of(body: dict[str, object]) -> str:
+    return str(body["etag"])
+
+
+@pytest.mark.integration
+def test_completing_a_recurring_task_regenerates_the_next_instance(
+    task_client: TestClient,
+) -> None:
+    access_token, _ = _register(task_client)
+    recurring, etag = _create_task(
+        task_client,
+        access_token,
+        title="Water the plants",
+        description="Check the soil first",
+        priority="high",
+        recurrence="daily",
+        due_at="2027-01-15T09:30:00Z",
+    )
+    task_id = str(recurring["id"])
+
+    completed = task_client.patch(
+        f"{TASKS_PATH}/{task_id}",
+        headers=_headers(access_token, if_match=etag),
+        json={"status": "done"},
+    )
+    assert completed.status_code == 200, completed.text
+    completed_body = cast(dict[str, object], completed.json())
+    assert completed_body["status"] == "done"
+    next_task_id = completed_body["next_task_id"]
+    assert isinstance(next_task_id, str)
+
+    successor = task_client.get(
+        f"{TASKS_PATH}/{next_task_id}", headers=_headers(access_token)
+    )
+    assert successor.status_code == 200, successor.text
+    successor_body = cast(dict[str, object], successor.json())
+    assert successor_body["title"] == "Water the plants"
+    assert successor_body["description"] == "Check the soil first"
+    assert successor_body["priority"] == "high"
+    assert successor_body["recurrence"] == "daily"
+    assert successor_body["status"] == "todo"
+    assert successor_body["due_at"] == "2027-01-16T09:30:00Z"
+    assert successor_body["version"] == 1
+
+    listed = _list_payload(task_client, access_token, params={"page_size": 100})
+    assert listed["total"] == 2
+
+    # Completing an already-done task or editing it does not regenerate again.
+    renamed = task_client.patch(
+        f"{TASKS_PATH}/{task_id}",
+        headers=_headers(access_token, if_match=str(completed_body["etag"])),
+        json={"title": "Water the plants thoroughly"},
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["next_task_id"] is None
+    assert _list_payload(task_client, access_token, params={"page_size": 100})["total"] == 2
+
+    # The regenerated instance recurses the same way.
+    regenerated = task_client.patch(
+        f"{TASKS_PATH}/{successor_body['id']}",
+        headers=_headers(access_token, if_match=str(successor_body["etag"])),
+        json={"status": "done"},
+    )
+    assert regenerated.status_code == 200, regenerated.text
+    assert isinstance(cast(dict[str, object], regenerated.json())["next_task_id"], str)
+    assert _list_payload(task_client, access_token, params={"page_size": 100})["total"] == 3
+
+
+@pytest.mark.integration
+def test_monthly_recurrence_clamps_month_ends_and_weekly_uses_original_anchor(
+    task_client: TestClient,
+) -> None:
+    access_token, _ = _register(task_client)
+    monthly, monthly_etag = _create_task(
+        task_client,
+        access_token,
+        title="Send the invoice",
+        recurrence="monthly",
+        due_at="2027-01-31T10:00:00Z",
+    )
+
+    completed = task_client.patch(
+        f"{TASKS_PATH}/{monthly['id']}",
+        headers=_headers(access_token, if_match=monthly_etag),
+        json={"status": "done"},
+    )
+    assert completed.status_code == 200, completed.text
+    successor_id = cast(dict[str, object], completed.json())["next_task_id"]
+    successor = task_client.get(f"{TASKS_PATH}/{successor_id}", headers=_headers(access_token))
+    assert successor.json()["due_at"] == "2027-02-28T10:00:00Z"
+
+    weekly, weekly_etag = _create_task(
+        task_client,
+        access_token,
+        title="Weekly review",
+        recurrence="weekly",
+        due_at="2027-03-20T15:00:00Z",
+    )
+    shifted = task_client.patch(
+        f"{TASKS_PATH}/{weekly['id']}",
+        headers=_headers(access_token, if_match=weekly_etag),
+        json={"status": "done", "due_at": "2027-04-10T15:00:00Z"},
+    )
+    assert shifted.status_code == 200, shifted.text
+    weekly_successor_id = cast(dict[str, object], shifted.json())["next_task_id"]
+    weekly_successor = task_client.get(
+        f"{TASKS_PATH}/{weekly_successor_id}", headers=_headers(access_token)
+    )
+    assert weekly_successor.json()["due_at"] == "2027-03-27T15:00:00Z"
+
+
+@pytest.mark.integration
+def test_recurrence_without_a_due_date_anchors_to_the_completion_time(
+    task_client: TestClient,
+) -> None:
+    access_token, _ = _register(task_client)
+    task, etag = _create_task(
+        task_client,
+        access_token,
+        title="Stretch break",
+        recurrence="weekly",
+    )
+    assert task["due_at"] is None
+
+    before = datetime.now(tz=UTC)
+    completed = task_client.patch(
+        f"{TASKS_PATH}/{task['id']}",
+        headers=_headers(access_token, if_match=etag),
+        json={"status": "done"},
+    )
+    after = datetime.now(tz=UTC)
+    assert completed.status_code == 200, completed.text
+    successor_id = cast(dict[str, object], completed.json())["next_task_id"]
+    successor = task_client.get(f"{TASKS_PATH}/{successor_id}", headers=_headers(access_token))
+    due_at = datetime.fromisoformat(str(successor.json()["due_at"]))
+    assert before <= due_at <= after + timedelta(weeks=1)
+    assert successor.json()["status"] == "todo"
+
+
+@pytest.mark.integration
+def test_stats_endpoint_aggregates_owner_scoped_activity(task_client: TestClient) -> None:
+    assert task_client.get(f"{TASKS_PATH}/stats").status_code == 401
+
+    access_token, _ = _register(task_client)
+    empty = task_client.get(f"{TASKS_PATH}/stats", headers=_headers(access_token))
+    assert empty.status_code == 200, empty.text
+    empty_body = cast(dict[str, object], empty.json())
+    assert empty_body["completion_rate_30d"] == 0.0
+    assert empty_body["current_streak"] == 0
+    assert empty_body["overdue_count"] == 0
+    empty_activity = cast(list[dict[str, object]], empty_body["activity_7d"])
+    assert len(empty_activity) == 7
+    assert all(day["completed"] == 0 for day in empty_activity)
+    assert empty_body["open_by_priority"] == {"low": 0, "medium": 0, "high": 0}
+
+    overdue, overdue_etag = _create_task(
+        task_client,
+        access_token,
+        title="Overdue chore",
+        priority="low",
+        due_at="2020-01-01T00:00:00Z",
+    )
+    assert overdue["status"] == "todo"
+    _create_task(
+        task_client,
+        access_token,
+        title="Open escalation",
+        priority="high",
+    )
+    finishable, finishable_etag = _create_task(
+        task_client,
+        access_token,
+        title="Finished today",
+        priority="medium",
+    )
+
+    completed = task_client.patch(
+        f"{TASKS_PATH}/{finishable['id']}",
+        headers=_headers(access_token, if_match=finishable_etag),
+        json={"status": "done"},
+    )
+    assert completed.status_code == 200, completed.text
+    del overdue_etag
+
+    other_token, _ = _register(
+        task_client,
+        email="stats-other-owner@example.com",
+        display_name="Stats Other Owner",
+    )
+    other_stats = task_client.get(f"{TASKS_PATH}/stats", headers=_headers(other_token))
+    other_body = cast(dict[str, object], other_stats.json())
+    assert other_body["overdue_count"] == 0
+    assert other_body["current_streak"] == 0
+    assert other_body["open_by_priority"] == {"low": 0, "medium": 0, "high": 0}
+
+    stats = task_client.get(f"{TASKS_PATH}/stats", headers=_headers(access_token))
+    assert stats.status_code == 200, stats.text
+    body = cast(dict[str, object], stats.json())
+    activity = cast(list[dict[str, object]], body["activity_7d"])
+    assert body["completion_rate_30d"] == 33.3
+    assert body["current_streak"] == 1
+    assert activity[-1]["completed"] == 1
+    assert activity[0]["completed"] == 0
+    assert body["overdue_count"] == 1
+    assert body["open_by_priority"] == {"low": 1, "medium": 0, "high": 1}

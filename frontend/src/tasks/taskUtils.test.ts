@@ -21,6 +21,7 @@ const task: Task = {
   ownerId: 'owner-id',
   priority: 'medium',
   remindMe: false,
+  recurrence: 'none',
   status: 'todo',
   title: 'Original title',
   updatedAt: '2026-11-19T10:00:00Z',
@@ -42,6 +43,7 @@ describe('task form conversion', () => {
         dueAtLocal: '',
         priority: 'high',
         remindMe: false,
+        recurrence: 'weekly',
         status: 'in_progress',
         title: '  Ship release  ',
       }),
@@ -49,6 +51,7 @@ describe('task form conversion', () => {
       description: null,
       dueAt: null,
       priority: 'high',
+      recurrence: 'weekly',
       status: 'in_progress',
       title: 'Ship release',
     });
@@ -65,6 +68,14 @@ describe('task form conversion', () => {
       title: '  Updated title ',
     });
     expect(update).toEqual({ description: null, dueAt: null, title: 'Updated title' });
+  });
+
+  it('includes recurrence only when the cadence changes', () => {
+    const draft = taskToDraft(task);
+    expect(draftToUpdateInput(task, { ...draft, recurrence: 'monthly' })).toEqual({
+      recurrence: 'monthly',
+    });
+    expect(taskToDraft({ ...task, recurrence: 'daily' }).recurrence).toBe('daily');
   });
 
   it('preserves due-date seconds when an unrelated field changes', () => {

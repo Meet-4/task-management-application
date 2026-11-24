@@ -14,6 +14,13 @@ class TaskPriority(StrEnum):
     HIGH = "high"
 
 
+class TaskRecurrence(StrEnum):
+    NONE = "none"
+    DAILY = "daily"
+    WEEKLY = "weekly"
+    MONTHLY = "monthly"
+
+
 def enum_values(enum_class: type[PythonEnum]) -> list[str]:
     """Persist enum values rather than Python member names."""
 

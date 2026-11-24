@@ -3,6 +3,7 @@ import {
   createTask,
   deleteTask,
   getTask,
+  getTaskStats,
   listTasks,
   restoreTask,
   taskQueryString,
@@ -16,6 +17,7 @@ const wireTask = {
   description: null,
   status: 'todo',
   priority: 'high',
+  recurrence: 'none',
   due_at: '2027-01-15T04:00:00Z',
   deleted_at: null,
   remind_me: false,
@@ -23,6 +25,22 @@ const wireTask = {
   created_at: '2026-11-19T10:00:00Z',
   updated_at: '2026-11-19T10:00:00Z',
   etag: '"task:c700475d-8f0a-4f06-b7de-bb1754c131f7:v1"',
+} as const;
+
+const wireStats = {
+  completion_rate_30d: 66.7,
+  current_streak: 3,
+  activity_7d: [
+    { completed: 0, day: '2026-11-18' },
+    { completed: 2, day: '2026-11-19' },
+    { completed: 0, day: '2026-11-20' },
+    { completed: 4, day: '2026-11-21' },
+    { completed: 1, day: '2026-11-22' },
+    { completed: 0, day: '2026-11-23' },
+    { completed: 3, day: '2026-11-24' },
+  ],
+  overdue_count: 2,
+  open_by_priority: { high: 2, low: 5, medium: 1 },
 } as const;
 
 type RequestMock = ReturnType<typeof vi.fn> & AuthenticatedRequest;
@@ -82,6 +100,7 @@ describe('Task API adapter', () => {
           description: null,
           status: 'todo',
           priority: 'high',
+          recurrence: 'none',
           dueAt: wireTask.due_at,
           deletedAt: null,
           remindMe: false,
@@ -119,6 +138,7 @@ describe('Task API adapter', () => {
       description: null,
       status: 'todo',
       priority: 'high',
+      recurrence: 'weekly',
       dueAt: null,
     });
 
@@ -128,6 +148,7 @@ describe('Task API adapter', () => {
         description: null,
         status: 'todo',
         priority: 'high',
+        recurrence: 'weekly',
         due_at: null,
       }),
       method: 'POST',
@@ -136,16 +157,59 @@ describe('Task API adapter', () => {
 
   it('sends an exact If-Match validator for partial updates', async () => {
     const request = requestMock();
-    request.mockResolvedValueOnce({ ...wireTask, status: 'done', version: 2 });
+    request.mockResolvedValueOnce({
+      ...wireTask,
+      next_task_id: '7d6179f4-08ab-4f58-9194-4bd21c0a8276',
+      status: 'done',
+      version: 2,
+    });
 
     await expect(
       updateTask(request, wireTask.id, wireTask.etag, { status: 'done', description: null }),
-    ).resolves.toMatchObject({ status: 'done', version: 2 });
+    ).resolves.toEqual({
+      nextTaskId: '7d6179f4-08ab-4f58-9194-4bd21c0a8276',
+      task: expect.objectContaining({ recurrence: 'none', status: 'done', version: 2 }),
+    });
     expect(request).toHaveBeenCalledWith(`/tasks/${wireTask.id}`, {
       body: JSON.stringify({ description: null, status: 'done' }),
       headers: { 'If-Match': wireTask.etag },
       method: 'PATCH',
     });
+  });
+
+  it('accepts a null regenerated task id for non-recurring updates', async () => {
+    const request = requestMock();
+    request.mockResolvedValueOnce({ ...wireTask, next_task_id: null, title: 'Renamed' });
+
+    await expect(
+      updateTask(request, wireTask.id, wireTask.etag, { title: 'Renamed' }),
+    ).resolves.toMatchObject({ nextTaskId: null, task: { title: 'Renamed' } });
+  });
+
+  it('requests and maps owner-scoped statistics', async () => {
+    const request = requestMock();
+    request.mockResolvedValueOnce(wireStats);
+
+    await expect(getTaskStats(request)).resolves.toEqual({
+      completionRate30d: 66.7,
+      currentStreak: 3,
+      overdueCount: 2,
+      activity7d: wireStats.activity_7d.map((day) => ({ ...day })),
+      openByPriority: { high: 2, low: 5, medium: 1 },
+    });
+    expect(request).toHaveBeenCalledWith('/tasks/stats');
+  });
+
+  it('rejects malformed statistics representations', async () => {
+    const request = requestMock();
+    request
+      .mockResolvedValueOnce({ ...wireStats, activity_7d: wireStats.activity_7d.slice(1) })
+      .mockResolvedValueOnce({ ...wireStats, completion_rate_30d: 140 })
+      .mockResolvedValueOnce({ ...wireStats, open_by_priority: { low: -1 } });
+
+    await expect(getTaskStats(request)).rejects.toThrow(/invalid statistics/i);
+    await expect(getTaskStats(request)).rejects.toThrow(/invalid statistics/i);
+    await expect(getTaskStats(request)).rejects.toThrow(/invalid statistics/i);
   });
 
   it('sends an exact If-Match validator for deletion and maps the deleted task', async () => {

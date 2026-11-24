@@ -285,6 +285,36 @@ export function TaskFormDialog({ onClose, onSave, task }: TaskFormDialogProps) {
                   <SelectChevron />
                 </div>
               </div>
+              <div>
+                <label
+                  className="mb-2 block text-sm font-bold text-slate-800"
+                  htmlFor="task-recurrence"
+                >
+                  Recurrence
+                </label>
+                <div className="relative">
+                  <select
+                    className="min-h-12 w-full appearance-none rounded-xl border border-slate-300 bg-white px-4 py-3 pr-10 text-base focus:border-indigo-600 focus:outline-none focus:ring-4 focus:ring-indigo-100"
+                    id="task-recurrence"
+                    onChange={(event) =>
+                      setDraft((current) => ({
+                        ...current,
+                        recurrence: event.target.value as TaskDraft['recurrence'],
+                      }))
+                    }
+                    value={draft.recurrence}
+                  >
+                    <option value="none">None</option>
+                    <option value="daily">Daily</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="monthly">Monthly</option>
+                  </select>
+                  <SelectChevron />
+                </div>
+                <p className="mt-2 text-sm leading-6 text-slate-500">
+                  Completing a recurring task schedules its next occurrence.
+                </p>
+              </div>
             </div>
 
             <div>

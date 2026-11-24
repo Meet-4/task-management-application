@@ -33,6 +33,7 @@ const task = (overrides: Record<string, unknown> = {}) => ({
   owner_id: 'user-1',
   priority: 'high',
   remind_me: false,
+  recurrence: 'none',
   status: 'todo',
   title: 'Ship dashboard',
   updated_at: '2026-11-18T10:00:00Z',
@@ -80,6 +81,7 @@ describe('TaskDashboardPage', () => {
       'href',
       '/settings/security',
     );
+    expect(screen.getByRole('link', { name: /stats/i })).toHaveAttribute('href', '/stats');
     expect(authMocks.request).toHaveBeenCalledWith(
       '/tasks?page=1&page_size=12&sort_by=updated_at&sort_order=desc',
     );
@@ -149,6 +151,7 @@ describe('TaskDashboardPage', () => {
       description: null,
       due_at: null,
       priority: 'medium',
+      recurrence: 'none',
       status: 'todo',
       title: 'Prepare release notes',
     });
@@ -166,7 +169,7 @@ describe('TaskDashboardPage', () => {
       }
       if (path === '/tasks/task-1' && init?.method === 'PATCH') {
         currentTask = task({ etag: '"task-1-v2"', status: 'done', version: 2 });
-        return currentTask;
+        return { ...currentTask, next_task_id: null };
       }
       if (path === '/tasks/task-1' && init?.method === 'DELETE') {
         currentTask = task({
@@ -306,7 +309,10 @@ describe('TaskDashboardPage', () => {
         if (patchCount === 1) {
           throw new ApiError('Task changed', 412);
         }
-        return task({ etag: '"task-1-v3"', title: 'My preserved draft', version: 3 });
+        return {
+          ...task({ etag: '"task-1-v3"', title: 'My preserved draft', version: 3 }),
+          next_task_id: null,
+        };
       }
       if (path === '/tasks/task-1' && init?.method === undefined) {
         return latest;
@@ -368,5 +374,37 @@ describe('TaskDashboardPage', () => {
       ).toBe(true),
     );
     expect(await screen.findByRole('heading', { name: 'Ship dashboard' })).toBeInTheDocument();
+  });
+
+  it('announces the rescheduled due date when a recurring task is completed', async () => {
+    const user = userEvent.setup();
+    const regeneratedDueAt = '2027-03-31T17:00:00Z';
+    let currentTask: ReturnType<typeof task> | null = task({ recurrence: 'weekly' });
+    authMocks.request.mockImplementation(async (path, init) => {
+      if (path.startsWith('/tasks?')) {
+        return taskList(currentTask ? [currentTask] : []);
+      }
+      if (path === '/tasks/task-1' && init?.method === 'PATCH') {
+        currentTask = task({ etag: '"task-1-v2"', status: 'done', version: 2 });
+        return { ...currentTask, next_task_id: 'task-2' };
+      }
+      if (path === '/tasks/task-2') {
+        return task({ due_at: regeneratedDueAt, etag: '"task-2-v1"', id: 'task-2' });
+      }
+      throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${path}`);
+    });
+
+    renderDashboard();
+    await screen.findByRole('heading', { name: 'Ship dashboard' });
+    await user.click(screen.getByRole('button', { name: 'Mark Ship dashboard complete' }));
+
+    const expectedDate = new Intl.DateTimeFormat(undefined, {
+      day: 'numeric',
+      month: 'short',
+    }).format(new Date(regeneratedDueAt));
+    expect(
+      await screen.findByText(`Ship dashboard rescheduled to ${expectedDate}.`),
+    ).toBeInTheDocument();
+    expect(authMocks.request).toHaveBeenCalledWith('/tasks/task-2');
   });
 });
