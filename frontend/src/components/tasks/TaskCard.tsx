@@ -1,5 +1,11 @@
 import type { Task } from '../../api/tasks';
-import { formatDueDate, isOverdue, priorityLabel, statusLabel } from '../../tasks/taskUtils';
+import {
+  formatDueDate,
+  isDueToday,
+  isOverdue,
+  priorityLabel,
+  statusLabel,
+} from '../../tasks/taskUtils';
 
 interface TaskCardProps {
   busy: boolean;
@@ -24,6 +30,7 @@ const priorityStyle: Record<Task['priority'], string> = {
 export function TaskCard({ busy, onDelete, onEdit, onToggle, task }: TaskCardProps) {
   const completed = task.status === 'done';
   const overdue = isOverdue(task);
+  const dueToday = !overdue && isDueToday(task);
 
   return (
     <article
@@ -126,7 +133,11 @@ export function TaskCard({ busy, onDelete, onEdit, onToggle, task }: TaskCardPro
             {task.dueAt ? (
               <time
                 className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold ${
-                  overdue ? 'bg-rose-50 text-rose-700' : 'bg-slate-50 text-slate-600'
+                  overdue
+                    ? 'bg-rose-50 text-rose-700'
+                    : dueToday
+                      ? 'bg-indigo-50 text-indigo-700'
+                      : 'bg-slate-50 text-slate-600'
                 }`}
                 dateTime={task.dueAt}
               >
@@ -139,9 +150,23 @@ export function TaskCard({ busy, onDelete, onEdit, onToggle, task }: TaskCardPro
                     strokeWidth="1.8"
                   />
                 </svg>
-                {overdue ? 'Overdue · ' : 'Due · '}
+                {overdue ? 'Overdue · ' : dueToday ? 'Due today · ' : 'Due · '}
                 {formatDueDate(task.dueAt)}
               </time>
+            ) : null}
+            {task.remindMe ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 font-semibold text-amber-800">
+                <svg aria-hidden="true" className="size-4" viewBox="0 0 24 24" fill="none">
+                  <path
+                    d="M12 8.5a2.5 2.5 0 0 1 2.5 2.5v3.5h-5V11a2.5 2.5 0 0 1 2.5-2.5Zm0 0V6m-5 6a5 5 0 0 1 10 0v2.5h1.5v4h-13v-4H7V12Z"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="1.8"
+                  />
+                </svg>
+                Reminder on
+              </span>
             ) : null}
             {busy ? <span className="sr-only">Updating task…</span> : null}
           </div>

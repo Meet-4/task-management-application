@@ -13,6 +13,7 @@ export interface TaskDraft {
   description: string;
   dueAtLocal: string;
   priority: TaskPriority;
+  remindMe: boolean;
   status: TaskStatus;
   title: string;
 }
@@ -57,6 +58,7 @@ export function taskToDraft(task?: Task | null): TaskDraft {
     description: task?.description ?? '',
     dueAtLocal: toLocalDateTimeInput(task?.dueAt ?? null),
     priority: task?.priority ?? 'medium',
+    remindMe: task?.remindMe ?? false,
     status: task?.status ?? 'todo',
     title: task?.title ?? '',
   };
@@ -78,6 +80,7 @@ export function draftToCreateInput(draft: TaskDraft): TaskCreateInput {
     priority: normalized.priority,
     status: normalized.status,
     title: normalized.title,
+    ...(draft.remindMe ? { remindMe: true } : {}),
   };
 }
 
@@ -96,6 +99,9 @@ export function draftToUpdateInput(task: Task, draft: TaskDraft): TaskUpdateInpu
   }
   if (normalized.priority !== task.priority) {
     update.priority = normalized.priority;
+  }
+  if (draft.remindMe !== task.remindMe) {
+    update.remindMe = draft.remindMe;
   }
 
   if (draft.dueAtLocal !== toLocalDateTimeInput(task.dueAt)) {
@@ -136,6 +142,19 @@ export function isOverdue(task: Task, now = new Date()): boolean {
   return (
     task.status !== 'done' && task.dueAt !== null && new Date(task.dueAt).getTime() < now.getTime()
   );
+}
+
+const isSameLocalDay = (a: Date, b: Date): boolean =>
+  a.getFullYear() === b.getFullYear() &&
+  a.getMonth() === b.getMonth() &&
+  a.getDate() === b.getDate();
+
+export function isDueToday(task: Task, now = new Date()): boolean {
+  if (task.status === 'done' || task.dueAt === null) {
+    return false;
+  }
+  const due = new Date(task.dueAt);
+  return !Number.isNaN(due.getTime()) && isSameLocalDay(due, now);
 }
 
 const dueDateFormatter = new Intl.DateTimeFormat(undefined, {

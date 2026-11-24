@@ -6,6 +6,7 @@ import {
   createTask,
   deleteTask,
   getTask,
+  restoreTask,
   type Task,
   type TaskCreateInput,
   type TaskUpdateInput,
@@ -38,6 +39,8 @@ export function TaskDashboardPage() {
   const [announcement, setAnnouncement] = useState('');
   const [editorTask, setEditorTask] = useState<Task | null | undefined>(undefined);
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null);
+  const [undoable, setUndoable] = useState<Task | null>(null);
+  const [restoring, setRestoring] = useState(false);
   const [busyTaskIds, setBusyTaskIds] = useState<Set<string>>(() => new Set());
 
   if (!user) {
@@ -171,10 +174,11 @@ export function TaskDashboardPage() {
     setTaskBusy(task.id, true);
     setError(null);
     try {
-      await deleteTask(request, task.id, task.etag);
+      const deleted = await deleteTask(request, task.id, task.etag);
       taskList.removeTask(task.id);
       taskList.reload();
-      setAnnouncement(`Deleted ${task.title}.`);
+      setUndoable(deleted);
+      setAnnouncement(`Deleted ${task.title}. You can undo this for 5 minutes.`);
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 412) {
         try {
@@ -202,6 +206,35 @@ export function TaskDashboardPage() {
       throw caught;
     } finally {
       setTaskBusy(task.id, false);
+    }
+  };
+
+  const undoDelete = async () => {
+    if (!undoable || restoring) {
+      return;
+    }
+    const task = undoable;
+    setRestoring(true);
+    setError(null);
+    try {
+      const restored = await restoreTask(request, task.id, task.etag);
+      setUndoable(null);
+      taskList.resetToFirstPage();
+      setAnnouncement(`Restored ${restored.title}.`);
+    } catch (caught) {
+      setUndoable(null);
+      if (caught instanceof ApiError && caught.status === 410) {
+        setError('The 5-minute restore window has closed, so this task can no longer be restored.');
+        taskList.reload();
+      } else if (caught instanceof ApiError && caught.status === 404) {
+        setAnnouncement('That task is no longer available to restore.');
+        taskList.reload();
+      } else {
+        setError(errorMessage(caught, 'Unable to restore this task. Please try again.'));
+        taskList.reload();
+      }
+    } finally {
+      setRestoring(false);
     }
   };
 
@@ -252,6 +285,36 @@ export function TaskDashboardPage() {
         {error ? (
           <div className="mb-6">
             <InlineAlert message={error} />
+          </div>
+        ) : null}
+
+        {undoable ? (
+          <div
+            className="mb-6 flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+            role="status"
+          >
+            <p className="break-words text-sm leading-6 text-amber-950">
+              Deleted <span className="font-bold">{undoable.title}</span>. You can restore it for
+              the next 5 minutes.
+            </p>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                className="min-h-11 rounded-xl bg-amber-700 px-4 py-2 text-sm font-bold text-white hover:bg-amber-800 focus-visible:outline-2 focus-visible:outline-amber-700 disabled:cursor-not-allowed disabled:opacity-60"
+                disabled={restoring}
+                onClick={() => void undoDelete()}
+                type="button"
+              >
+                {restoring ? 'Restoring…' : 'Undo delete'}
+              </button>
+              <button
+                className="min-h-11 rounded-xl border border-amber-400 bg-white px-4 py-2 text-sm font-bold text-amber-950 hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-amber-700 disabled:opacity-60"
+                disabled={restoring}
+                onClick={() => setUndoable(null)}
+                type="button"
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         ) : null}
 

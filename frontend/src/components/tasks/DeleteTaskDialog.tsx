@@ -73,8 +73,8 @@ export function DeleteTaskDialog({ onClose, onConfirm, task }: DeleteTaskDialogP
           Delete this task?
         </h2>
         <p className="mt-3 break-words text-base leading-7 text-slate-600">
-          <span className="font-bold text-slate-900">{task.title}</span> will be permanently
-          removed. This action cannot be undone.
+          <span className="font-bold text-slate-900">{task.title}</span> will be removed from your
+          list. You can undo this for 5 minutes from the dashboard.
         </p>
         {error ? (
           <div className="mt-5">
