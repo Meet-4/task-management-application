@@ -332,4 +332,41 @@ describe('TaskDashboardPage', () => {
     expect(retryInit?.headers).toEqual({ 'If-Match': '"task-1-v2"' });
     expect(JSON.parse(String(retryInit?.body))).toEqual({ title: 'My preserved draft' });
   });
+
+  it('switches to the board view, fetches up to 100 tasks, and keeps the list untouched', async () => {
+    const user = userEvent.setup();
+    authMocks.request.mockResolvedValue(taskList([task()]));
+
+    renderDashboard();
+    await screen.findByRole('heading', { name: 'Ship dashboard' });
+
+    await user.click(screen.getByRole('button', { name: 'Board' }));
+
+    expect(await screen.findByRole('region', { name: 'To do column' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'In progress column' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Done column' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Refresh tasks' })).toBeInTheDocument();
+
+    await waitFor(() =>
+      expect(
+        authMocks.request.mock.calls.some(([path]) => {
+          const [pathname, query = ''] = path.split('?');
+          const parameters = new URLSearchParams(query);
+          return pathname === '/tasks' && parameters.get('page_size') === '100';
+        }),
+      ).toBe(true),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'List' }));
+    await waitFor(() =>
+      expect(
+        authMocks.request.mock.calls.some(([path]) => {
+          const [pathname, query = ''] = path.split('?');
+          const parameters = new URLSearchParams(query);
+          return pathname === '/tasks' && parameters.get('page_size') === '12';
+        }),
+      ).toBe(true),
+    );
+    expect(await screen.findByRole('heading', { name: 'Ship dashboard' })).toBeInTheDocument();
+  });
 });

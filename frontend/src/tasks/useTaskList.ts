@@ -17,7 +17,6 @@ import { type DueFilter, dueFilterQuery } from './taskUtils';
 export interface TaskListFilters {
   due: DueFilter;
   page: number;
-  pageSize: number;
   priority: 'all' | TaskPriority;
   search: string;
   sortBy: TaskSortBy;
@@ -25,10 +24,17 @@ export interface TaskListFilters {
   status: 'all' | TaskStatus;
 }
 
+export interface TaskListOptions {
+  /** Page size used for every request. The API accepts at most 100. */
+  pageSize?: number;
+}
+
+export const LIST_PAGE_SIZE = 12;
+export const BOARD_PAGE_SIZE = 100;
+
 export const defaultTaskFilters: TaskListFilters = {
   due: 'any',
   page: 1,
-  pageSize: 12,
   priority: 'all',
   search: '',
   sortBy: 'updated_at',
@@ -47,7 +53,8 @@ function useDebouncedValue(value: string, delay: number): string {
   return debounced;
 }
 
-export function useTaskList(request: AuthenticatedRequest) {
+export function useTaskList(request: AuthenticatedRequest, options: TaskListOptions = {}) {
+  const pageSize = options.pageSize ?? LIST_PAGE_SIZE;
   const [filters, setFilters] = useState<TaskListFilters>(defaultTaskFilters);
   const [data, setData] = useState<TaskList | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -63,7 +70,7 @@ export function useTaskList(request: AuthenticatedRequest) {
   const query = useMemo<TaskQuery>(
     () => ({
       page: filters.page,
-      pageSize: filters.pageSize,
+      pageSize,
       ...(filters.priority === 'all' ? {} : { priority: filters.priority }),
       ...(debouncedSearch.trim() ? { search: debouncedSearch.trim() } : {}),
       sortBy: filters.sortBy,
@@ -73,11 +80,11 @@ export function useTaskList(request: AuthenticatedRequest) {
     [
       debouncedSearch,
       filters.page,
-      filters.pageSize,
       filters.priority,
       filters.sortBy,
       filters.sortOrder,
       filters.status,
+      pageSize,
     ],
   );
 
