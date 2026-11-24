@@ -269,6 +269,64 @@ update.
 - Missing tasks and task IDs owned by another user both return `404 Not Found`.
 - A successful delete returns `204 No Content`.
 
+## Subtask endpoints
+
+Every task can carry an ordered checklist. Subtask writes are task writes: they require
+the same single strong task validator in `If-Match`, and the task version advances once
+per successful subtask create, update, or delete. Responses return the new validator in
+the `ETag` header, including `204 No Content` deletes.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/v1/tasks/{task_id}/subtasks` | List a task's checklist in display order. |
+| `POST` | `/api/v1/tasks/{task_id}/subtasks` | Append a checklist entry. |
+| `PATCH` | `/api/v1/tasks/{task_id}/subtasks/{subtask_id}` | Rename, move, or complete one entry. |
+| `DELETE` | `/api/v1/tasks/{task_id}/subtasks/{subtask_id}` | Remove one entry. |
+
+Create accepts a trimmed 1-200 character `title` and an optional non-negative `position`;
+omitted positions append after the current last entry:
+
+```json
+{
+  "title": "Draft the release notes",
+  "position": 0,
+  "is_done": false,
+  "task_id": "c700475d-8f0a-4f06-b7de-bb1754c131f7",
+  "id": "a1b2c3d4-0001-4001-8001-000000000001",
+  "created_at": "2026-11-24T10:00:00Z",
+  "updated_at": "2026-11-24T10:00:00Z"
+}
+```
+
+`PATCH` accepts any non-empty subset of `title`, `position`, and `is_done`; none of them
+may be null. Listing, creating, and updating return `SubtaskResponse` bodies, while delete
+returns `204 No Content` with the new task validator. A missing task returns `404`; a
+missing subtask returns `404`; both stay invisible across owners.
+
+## Tag endpoints
+
+Tags are colored labels scoped to one owner. Name and color are trimmed on input; colors
+are lowercase seven-character hexadecimal values such as `#64748b`, which is also the
+default.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/v1/tags` | List the caller's tags alphabetically. |
+| `POST` | `/api/v1/tags` | Create a tag. |
+| `GET` | `/api/v1/tags/{tag_id}` | Return one tag. |
+| `PATCH` | `/api/v1/tags/{tag_id}` | Rename or recolor one tag. |
+| `DELETE` | `/api/v1/tags/{tag_id}` | Delete a tag and detach it everywhere. |
+| `GET` | `/api/v1/tasks/{task_id}/tags` | List the tags attached to a task. |
+| `PUT` | `/api/v1/tasks/{task_id}/tags/{tag_id}` | Attach a tag to a task. |
+| `DELETE` | `/api/v1/tasks/{task_id}/tags/{tag_id}` | Detach a tag from a task. |
+
+Tag CRUD uses the same error contract as tasks: duplicate names return `409`, foreign
+tags return `404`, and validation failures return `422`. Attachment and detachment are
+task writes: they require the task's current strong validator in `If-Match` and advance
+the task version once per new attachment, returning the new validator in `ETag`
+(including `204 No Content` detaches). Re-attaching an already-attached tag is idempotent
+and leaves the version unchanged; detaching a tag that is not attached returns `404`.
+
 ## Error behavior
 
 - Registration returns `409` when the normalized email is already registered.
