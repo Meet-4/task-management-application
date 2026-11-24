@@ -3,6 +3,8 @@ import { formatDueDate, isOverdue, priorityLabel, statusLabel } from '../../task
 
 interface TaskCardProps {
   busy: boolean;
+  /** Marks the row the keyboard highlight (j/k) currently sits on. */
+  highlighted?: boolean;
   onDelete: (task: Task) => void;
   onEdit: (task: Task) => void;
   onToggle: (task: Task) => void;
@@ -21,7 +23,14 @@ const priorityStyle: Record<Task['priority'], string> = {
   medium: 'bg-amber-50 text-amber-800 ring-amber-200',
 };
 
-export function TaskCard({ busy, onDelete, onEdit, onToggle, task }: TaskCardProps) {
+export function TaskCard({
+  busy,
+  highlighted = false,
+  onDelete,
+  onEdit,
+  onToggle,
+  task,
+}: TaskCardProps) {
   const completed = task.status === 'done';
   const overdue = isOverdue(task);
 
@@ -31,7 +40,8 @@ export function TaskCard({ busy, onDelete, onEdit, onToggle, task }: TaskCardPro
         busy
           ? 'border-indigo-200 opacity-70 shadow-indigo-100'
           : 'border-slate-200 hover:border-slate-300 hover:shadow-md'
-      }`}
+      } ${highlighted ? 'ring-2 ring-indigo-500 ring-offset-2' : ''}`}
+      aria-current={highlighted ? 'true' : undefined}
       aria-busy={busy}
     >
       <div className="flex items-start gap-4">

@@ -1,5 +1,8 @@
+import type { Ref } from 'react';
+
 import type { SortOrder, TaskPriority, TaskSortBy, TaskStatus } from '../../api/tasks';
 import type { DueFilter } from '../../tasks/taskUtils';
+import type { TaskView } from '../../tasks/taskView';
 import type { TaskListFilters } from '../../tasks/useTaskList';
 
 interface TaskToolbarProps {
@@ -8,7 +11,15 @@ interface TaskToolbarProps {
   onChange: (patch: Partial<Omit<TaskListFilters, 'page'>>) => void;
   onClear: () => void;
   refreshing: boolean;
+  searchInputRef?: Ref<HTMLInputElement>;
+  view: TaskView;
+  onViewChange: (view: TaskView) => void;
 }
+
+const viewOptions: Array<{ label: string; value: TaskView }> = [
+  { label: 'List', value: 'list' },
+  { label: 'Board', value: 'board' },
+];
 
 const statuses: Array<{ label: string; value: 'all' | TaskStatus }> = [
   { label: 'All', value: 'all' },
@@ -51,6 +62,9 @@ export function TaskToolbar({
   onChange,
   onClear,
   refreshing,
+  searchInputRef,
+  view,
+  onViewChange,
 }: TaskToolbarProps) {
   return (
     <section
@@ -81,29 +95,51 @@ export function TaskToolbar({
             maxLength={100}
             onChange={(event) => onChange({ search: event.target.value })}
             placeholder="Search titles and descriptions"
+            ref={searchInputRef}
             type="search"
             value={filters.search}
           />
         </div>
 
-        <fieldset className="m-0 flex min-w-0 gap-1 overflow-x-auto rounded-xl border-0 bg-slate-100 p-1">
-          <legend className="sr-only">Status</legend>
-          {statuses.map((status) => (
-            <button
-              aria-pressed={filters.status === status.value}
-              className={`min-h-10 shrink-0 rounded-lg px-3 py-2 text-sm font-bold transition focus-visible:outline-2 focus-visible:outline-indigo-600 ${
-                filters.status === status.value
-                  ? 'bg-white text-indigo-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-950'
-              }`}
-              key={status.value}
-              onClick={() => onChange({ status: status.value })}
-              type="button"
-            >
-              {status.label}
-            </button>
-          ))}
-        </fieldset>
+        <div className="flex min-w-0 gap-2">
+          <fieldset className="m-0 flex min-w-0 gap-1 overflow-x-auto rounded-xl border-0 bg-slate-100 p-1">
+            <legend className="sr-only">Status</legend>
+            {statuses.map((status) => (
+              <button
+                aria-pressed={filters.status === status.value}
+                className={`min-h-10 shrink-0 rounded-lg px-3 py-2 text-sm font-bold transition focus-visible:outline-2 focus-visible:outline-indigo-600 ${
+                  filters.status === status.value
+                    ? 'bg-white text-indigo-700 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-950'
+                }`}
+                key={status.value}
+                onClick={() => onChange({ status: status.value })}
+                type="button"
+              >
+                {status.label}
+              </button>
+            ))}
+          </fieldset>
+
+          <fieldset className="m-0 flex shrink-0 gap-1 self-start rounded-xl border-0 bg-slate-100 p-1">
+            <legend className="sr-only">View</legend>
+            {viewOptions.map((option) => (
+              <button
+                aria-pressed={view === option.value}
+                className={`min-h-10 shrink-0 rounded-lg px-3 py-2 text-sm font-bold transition focus-visible:outline-2 focus-visible:outline-indigo-600 ${
+                  view === option.value
+                    ? 'bg-white text-indigo-700 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-950'
+                }`}
+                key={option.value}
+                onClick={() => onViewChange(option.value)}
+                type="button"
+              >
+                {option.label}
+              </button>
+            ))}
+          </fieldset>
+        </div>
       </div>
 
       <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1.25fr_auto]">
