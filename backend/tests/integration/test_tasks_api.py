@@ -5,10 +5,10 @@ import os
 from collections.abc import Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Barrier
-from typing import cast
+from typing import Any, cast
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.core.config import Settings
 from app.main import create_app
 from app.models import Task
+from app.services.email import DueTodayDigestTask, build_due_today_digest
 
 TEST_DATABASE_ENV = "TASK_API_TEST_DATABASE_URL"
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -37,6 +38,68 @@ class StoredTask:
     title: str
     description: str | None
     version: int
+
+
+@dataclass(frozen=True, slots=True)
+class CapturedDigest:
+    recipient: str
+    display_name: str
+    subject: str
+    content: str
+    tasks: list[DueTodayDigestTask]
+
+
+class CapturingDigestMailer:
+    """Stand-in mailer that records due-today digests instead of sending."""
+
+    def __init__(self) -> None:
+        self.digests: list[CapturedDigest] = []
+
+    async def send_password_reset(
+        self,
+        *,
+        recipient: str,
+        reset_token: str,
+        expires_minutes: int,
+    ) -> None:
+        del recipient, reset_token, expires_minutes
+        raise RuntimeError("password reset mail is not expected in task tests")
+
+    async def send_due_today_digest(
+        self,
+        *,
+        recipient: str,
+        display_name: str,
+        tasks: list[DueTodayDigestTask],
+    ) -> None:
+        subject, content = build_due_today_digest(display_name=display_name, tasks=tasks)
+        self.digests.append(
+            CapturedDigest(
+                recipient=recipient,
+                display_name=display_name,
+                subject=subject,
+                content=content,
+                tasks=tasks,
+            )
+        )
+
+
+async def _backdate_deletion(database_url: str, task_id: UUID, *, minutes: int) -> None:
+    engine = create_async_engine(database_url)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(
+                    """
+                    UPDATE tasks
+                    SET deleted_at = deleted_at - make_interval(mins => :minutes)
+                    WHERE id = :task_id
+                    """
+                ),
+                {"task_id": task_id, "minutes": minutes},
+            )
+    finally:
+        await engine.dispose()
 
 
 def _require_test_database_url() -> str:
@@ -150,6 +213,7 @@ def _create_task(
     status_value: str | None = None,
     priority: str | None = None,
     due_at: str | None = None,
+    remind_me: bool | None = None,
 ) -> tuple[dict[str, object], str]:
     request: dict[str, object] = {"title": title}
     if description is not None:
@@ -160,6 +224,8 @@ def _create_task(
         request["priority"] = priority
     if due_at is not None:
         request["due_at"] = due_at
+    if remind_me is not None:
+        request["remind_me"] = remind_me
 
     response = client.post(TASKS_PATH, headers=_headers(access_token), json=request)
     assert response.status_code == 201, response.text
@@ -265,7 +331,7 @@ def test_list_supports_pagination_filters_literal_search_and_sorting(
     task_client: TestClient,
 ) -> None:
     access_token, _ = _register(task_client)
-    tasks = (
+    tasks: tuple[dict[str, Any], ...] = (
         {
             "title": "Alpha 100% review",
             "description": "literal_value",
@@ -611,7 +677,10 @@ def test_two_concurrent_patches_allow_exactly_one_versioned_write(
 
 
 @pytest.mark.integration
-def test_delete_requires_current_version_and_is_irreversible(task_client: TestClient) -> None:
+def test_delete_soft_deletes_returns_task_and_hides_deleted_rows(
+    task_client: TestClient,
+    task_database_url: str,
+) -> None:
     access_token, _ = _register(task_client)
     task, current_etag = _create_task(task_client, access_token, title="Delete me")
     task_id = str(task["id"])
@@ -632,12 +701,238 @@ def test_delete_requires_current_version_and_is_irreversible(task_client: TestCl
         f"{TASKS_PATH}/{task_id}",
         headers=_headers(access_token, if_match=current_etag),
     )
-    assert deleted.status_code == 204
-    assert deleted.content == b""
+    assert deleted.status_code == 200, deleted.text
+    body = cast(dict[str, object], deleted.json())
+    assert body["title"] == "Delete me"
+    assert body["version"] == 2
+    assert body["deleted_at"] is not None
+    deleted_at = datetime.fromisoformat(str(body["deleted_at"]))
+    assert deleted_at.tzinfo is not None
+    assert deleted.headers["etag"] == _task_etag(task_id, 2)
+    assert body["etag"] == deleted.headers["etag"]
+
+    stored = asyncio.run(_stored_task(task_database_url, UUID(task_id)))
+    assert stored is not None
+    assert stored.version == 2
+
     assert (
         task_client.get(f"{TASKS_PATH}/{task_id}", headers=_headers(access_token)).status_code
         == 404
     )
+    list_payload = _list_payload(task_client, access_token)
+    assert list_payload["total"] == 0
+    searched = _list_payload(task_client, access_token, params={"search": "Delete me"})
+    assert searched["total"] == 0
+
+    again = task_client.delete(
+        f"{TASKS_PATH}/{task_id}",
+        headers=_headers(access_token, if_match=_task_etag(task_id, 2)),
+    )
+    assert again.status_code == 404
+
+
+@pytest.mark.integration
+def test_restore_within_window_clears_deletion_and_bumps_version(
+    task_client: TestClient,
+) -> None:
+    access_token, _ = _register(task_client)
+    task, current_etag = _create_task(task_client, access_token, title="Restore me")
+    task_id = str(task["id"])
+
+    deleted = task_client.delete(
+        f"{TASKS_PATH}/{task_id}",
+        headers=_headers(access_token, if_match=current_etag),
+    )
+    deleted_etag = deleted.headers["etag"]
+
+    missing = task_client.post(f"{TASKS_PATH}/{task_id}/restore", headers=_headers(access_token))
+    stale = task_client.post(
+        f"{TASKS_PATH}/{task_id}/restore",
+        headers=_headers(access_token, if_match=_task_etag(task_id, 99)),
+    )
+    assert missing.status_code == 428
+    assert stale.status_code == 412
+
+    restored = task_client.post(
+        f"{TASKS_PATH}/{task_id}/restore",
+        headers=_headers(access_token, if_match=deleted_etag),
+    )
+    assert restored.status_code == 200, restored.text
+    body = cast(dict[str, object], restored.json())
+    assert body["title"] == "Restore me"
+    assert body["deleted_at"] is None
+    assert body["version"] == 3
+    assert restored.headers["etag"] == _task_etag(task_id, 3)
+
+    detail = task_client.get(f"{TASKS_PATH}/{task_id}", headers=_headers(access_token))
+    assert detail.status_code == 200
+    assert detail.headers["etag"] == _task_etag(task_id, 3)
+    assert _list_payload(task_client, access_token)["total"] == 1
+
+    already_restored = task_client.post(
+        f"{TASKS_PATH}/{task_id}/restore",
+        headers=_headers(access_token, if_match=_task_etag(task_id, 3)),
+    )
+    assert already_restored.status_code == 404
+
+    random_task_id = uuid4()
+    missing_task = task_client.post(
+        f"{TASKS_PATH}/{random_task_id}/restore",
+        headers=_headers(access_token, if_match=_task_etag(random_task_id, 1)),
+    )
+    assert missing_task.status_code == 404
+
+
+@pytest.mark.integration
+def test_restore_after_window_returns_410_gone(
+    task_client: TestClient,
+    task_database_url: str,
+) -> None:
+    access_token, _ = _register(task_client)
+    task, current_etag = _create_task(task_client, access_token, title="Too late")
+    task_id = str(task["id"])
+
+    deleted = task_client.delete(
+        f"{TASKS_PATH}/{task_id}",
+        headers=_headers(access_token, if_match=current_etag),
+    )
+    deleted_etag = deleted.headers["etag"]
+    asyncio.run(_backdate_deletion(task_database_url, UUID(task_id), minutes=10))
+
+    expired = task_client.post(
+        f"{TASKS_PATH}/{task_id}/restore",
+        headers=_headers(access_token, if_match=deleted_etag),
+    )
+    assert expired.status_code == 410
+    assert (
+        task_client.get(f"{TASKS_PATH}/{task_id}", headers=_headers(access_token)).status_code
+        == 404
+    )
+
+
+@pytest.mark.integration
+def test_remind_me_defaults_off_and_can_be_toggled_by_patch(
+    task_client: TestClient,
+) -> None:
+    access_token, _ = _register(task_client)
+    task, current_etag = _create_task(task_client, access_token, title="Remind me")
+    assert task["remind_me"] is False
+
+    opted_in = task_client.patch(
+        f"{TASKS_PATH}/{task['id']}",
+        headers=_headers(access_token, if_match=current_etag),
+        json={"remind_me": True},
+    )
+    assert opted_in.status_code == 200, opted_in.text
+    assert opted_in.json()["remind_me"] is True
+    assert opted_in.json()["version"] == 2
+
+    opted_out = task_client.patch(
+        f"{TASKS_PATH}/{task['id']}",
+        headers=_headers(access_token, if_match=opted_in.headers["etag"]),
+        json={"remind_me": False},
+    )
+    assert opted_out.status_code == 200, opted_out.text
+    assert opted_out.json()["remind_me"] is False
+
+
+@pytest.mark.integration
+def test_digest_due_today_emails_reminder_opted_tasks(task_database_url: str) -> None:
+    now = datetime.now(UTC)
+    due_today = (now + timedelta(hours=1)).isoformat()
+    due_tomorrow = (now + timedelta(days=1)).isoformat()
+    mailer = CapturingDigestMailer()
+    with TestClient(
+        create_app(_test_settings(task_database_url), mailer=mailer)
+    ) as client:
+        access_token, _ = _register(client)
+        _target, _ = _create_task(
+            client,
+            access_token,
+            title="Digest target",
+            due_at=due_today,
+            remind_me=True,
+        )
+        _create_task(client, access_token, title="No reminder", due_at=due_today)
+        _create_task(
+            client,
+            access_token,
+            title="Tomorrow only",
+            due_at=due_tomorrow,
+            remind_me=True,
+        )
+        _create_task(
+            client,
+            access_token,
+            title="Already done",
+            status_value="done",
+            due_at=due_today,
+            remind_me=True,
+        )
+        deleted, deleted_etag = _create_task(
+            client,
+            access_token,
+            title="Deleted before digest",
+            due_at=due_today,
+            remind_me=True,
+        )
+        client.delete(
+            f"{TASKS_PATH}/{deleted['id']}",
+            headers=_headers(access_token, if_match=deleted_etag),
+        )
+
+        other_token, _ = _register(
+            client,
+            email="digest-other@example.com",
+            display_name="Digest Other",
+        )
+        _create_task(
+            client,
+            other_token,
+            title="Someone else's task",
+            due_at=due_today,
+            remind_me=True,
+        )
+
+        response = client.post(
+            f"{TASKS_PATH}/digest/due-today",
+            headers=_headers(access_token),
+        )
+    assert response.status_code == 200, response.text
+    body = cast(dict[str, object], response.json())
+    assert body == {"task_count": 1, "emailed": True}
+
+    assert len(mailer.digests) == 1
+    digest = mailer.digests[0]
+    assert digest.recipient == "task-owner@example.com"
+    assert digest.display_name == "Task Owner"
+    assert [item.title for item in digest.tasks] == ["Digest target"]
+    assert digest.subject == "TaskFlow: 1 task due today"
+    assert "Digest target" in digest.content
+
+
+@pytest.mark.integration
+def test_digest_due_today_skips_email_when_nothing_qualifies(task_database_url: str) -> None:
+    mailer = CapturingDigestMailer()
+    with TestClient(
+        create_app(_test_settings(task_database_url), mailer=mailer)
+    ) as client:
+        access_token, _ = _register(client)
+        _create_task(client, access_token, title="Quiet day")
+
+        response = client.post(
+            f"{TASKS_PATH}/digest/due-today",
+            headers=_headers(access_token),
+        )
+    assert response.status_code == 200, response.text
+    assert response.json() == {"task_count": 0, "emailed": False}
+    assert mailer.digests == []
+
+
+@pytest.mark.integration
+def test_digest_due_today_requires_authentication(task_client: TestClient) -> None:
+    response = task_client.post(f"{TASKS_PATH}/digest/due-today")
+    assert response.status_code == 401
 
 
 @pytest.mark.integration

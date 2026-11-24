@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import re
-from typing import Annotated
+from datetime import UTC, datetime
+from typing import Annotated, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -10,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies.auth import CurrentUser
 from app.db.session import get_db_session
 from app.schemas.task import (
+    DueTodayDigestResponse,
     TaskCreate,
     TaskListResponse,
     TaskQuery,
@@ -18,6 +20,7 @@ from app.schemas.task import (
     task_entity_tag,
 )
 from app.services import tasks as task_service
+from app.services.email import DueTodayDigestTask, EmailDeliveryError, Mailer
 
 router = APIRouter(prefix="/api/v1/tasks", tags=["Tasks"])
 
@@ -200,11 +203,112 @@ async def update_task(
     return TaskResponse.model_validate(task)
 
 
+@router.post(
+    "/digest/due-today",
+    response_model=DueTodayDigestResponse,
+    summary="Email the tasks due today",
+    description=(
+        "Sends the authenticated user an email summary of their open tasks due "
+        "today that opted in with remind_me. Designed to be called by a cron job."
+    ),
+    responses={
+        401: {"description": "Authentication required"},
+        503: {"description": "Email delivery is unavailable"},
+    },
+)
+async def send_due_today_digest(
+    request: Request,
+    response: Response,
+    current_user: CurrentUser,
+    session: DatabaseSession,
+) -> DueTodayDigestResponse:
+    now = datetime.now(UTC)
+    due_from, due_to = task_service.due_today_bounds(now)
+    tasks = await task_service.list_due_today_tasks(
+        session,
+        owner_id=current_user.id,
+        due_from=due_from,
+        due_to=due_to,
+    )
+    digest_tasks = [DueTodayDigestTask(title=task.title, due_at=task.due_at) for task in tasks]
+
+    emailed = False
+    if digest_tasks:
+        mailer = cast(Mailer, request.app.state.mailer)
+        try:
+            await mailer.send_due_today_digest(
+                recipient=current_user.email,
+                display_name=current_user.display_name,
+                tasks=digest_tasks,
+            )
+        except EmailDeliveryError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Email delivery is unavailable; retry this request later",
+            ) from exc
+        emailed = True
+
+    response.headers["Cache-Control"] = "private, no-store"
+    return DueTodayDigestResponse(task_count=len(digest_tasks), emailed=emailed)
+
+
+@router.post(
+    "/{task_id}/restore",
+    response_model=TaskResponse,
+    summary="Restore a deleted task",
+    description=(
+        "Clears the soft-delete marker and bumps the version. Requires the strong "
+        "ETag of the deleted representation and must happen within the restore window."
+    ),
+    responses={
+        400: {"description": "Malformed If-Match header"},
+        401: {"description": "Authentication required"},
+        404: {"description": "Task not found or not deleted"},
+        410: {"description": "Restore window has expired"},
+        412: {"description": "Task version is stale"},
+        428: {"description": "If-Match header is required"},
+    },
+    openapi_extra=_IF_MATCH_OPENAPI,
+)
+async def restore_task(
+    task_id: UUID,
+    request: Request,
+    response: Response,
+    current_user: CurrentUser,
+    session: DatabaseSession,
+) -> TaskResponse:
+    expected_version = parse_if_match(request.headers.get("if-match"), task_id)
+    try:
+        task = await task_service.restore_task(
+            session,
+            owner_id=current_user.id,
+            task_id=task_id,
+            expected_version=expected_version,
+        )
+    except task_service.TaskNotFoundError as exc:
+        raise _not_found() from exc
+    except task_service.TaskRestoreExpiredError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="This task can no longer be restored",
+        ) from exc
+    except task_service.TaskVersionConflictError as exc:
+        raise _version_conflict(task_id, exc.current_version) from exc
+
+    _set_resource_headers(response, task_id=task.id, version=task.version)
+    return TaskResponse.model_validate(task)
+
+
 @router.delete(
     "/{task_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=TaskResponse,
+    status_code=status.HTTP_200_OK,
     summary="Delete a task",
-    description="Requires the strong ETag from the latest task representation in If-Match.",
+    description=(
+        "Soft-deletes the task at a known version: sets deleted_at, bumps the "
+        "version, and returns the deleted representation. The task can be "
+        "restored with POST /api/v1/tasks/{task_id}/restore within 5 minutes."
+    ),
     responses={
         400: {"description": "Malformed If-Match header"},
         401: {"description": "Authentication required"},
@@ -217,12 +321,13 @@ async def update_task(
 async def delete_task(
     task_id: UUID,
     request: Request,
+    response: Response,
     current_user: CurrentUser,
     session: DatabaseSession,
-) -> Response:
+) -> TaskResponse:
     expected_version = parse_if_match(request.headers.get("if-match"), task_id)
     try:
-        await task_service.delete_task(
+        task = await task_service.delete_task(
             session,
             owner_id=current_user.id,
             task_id=task_id,
@@ -232,4 +337,6 @@ async def delete_task(
         raise _not_found() from exc
     except task_service.TaskVersionConflictError as exc:
         raise _version_conflict(task_id, exc.current_version) from exc
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    _set_resource_headers(response, task_id=task.id, version=task.version)
+    return TaskResponse.model_validate(task)

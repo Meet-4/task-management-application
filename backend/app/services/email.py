@@ -3,6 +3,8 @@ from __future__ import annotations
 import logging
 import smtplib
 import ssl
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from email.message import EmailMessage
 from typing import Protocol
 from urllib.parse import urlencode
@@ -29,6 +31,49 @@ class Mailer(Protocol):
     ) -> None:
         """Deliver a single-use password reset link."""
 
+    async def send_due_today_digest(
+        self,
+        *,
+        recipient: str,
+        display_name: str,
+        tasks: list[DueTodayDigestTask],
+    ) -> None:
+        """Deliver one user's tasks-due-today summary."""
+
+
+@dataclass(frozen=True, slots=True)
+class DueTodayDigestTask:
+    """One reminder-opted task summarized in the due-today digest."""
+
+    title: str
+    due_at: datetime | None
+
+
+def build_due_today_digest(
+    *,
+    display_name: str,
+    tasks: list[DueTodayDigestTask],
+) -> tuple[str, str]:
+    """Return the subject and plain-text body for one due-today digest."""
+
+    count = len(tasks)
+    subject = f"TaskFlow: {count} task{'s' if count != 1 else ''} due today"
+    lines = [
+        f"Hi {display_name},",
+        "",
+        f"You have {count} task{'s' if count != 1 else ''} due today:",
+        "",
+    ]
+    for task in tasks:
+        due = task.due_at.astimezone(UTC).strftime("%H:%M UTC") if task.due_at else "no time set"
+        lines.append(f"- {task.title} (due {due})")
+    lines += [
+        "",
+        "Sent by the TaskFlow due-today digest. You can turn per-task email",
+        "reminders off by editing the task and unchecking 'Email me a reminder'.",
+    ]
+    return subject, "\n".join(lines)
+
 
 class BackgroundMailer:
     """Deliver after the response so SMTP latency cannot reveal account existence."""
@@ -54,6 +99,13 @@ class BackgroundMailer:
             )
         except Exception:
             logger.warning("Password reset email delivery failed")
+
+    async def send_due_today_digest(
+        self, *, recipient: str, display_name: str, tasks: list[DueTodayDigestTask]
+    ) -> None:
+        await self._mailer.send_due_today_digest(
+            recipient=recipient, display_name=display_name, tasks=tasks
+        )
 
 
 class SmtpMailer:
@@ -83,6 +135,29 @@ class SmtpMailer:
             f"This link expires in {expires_minutes} minutes. "
             "If you did not request it, you can ignore this message."
         )
+
+        try:
+            await to_thread.run_sync(self._send_message, message)
+        except (OSError, smtplib.SMTPException) as exc:
+            raise EmailDeliveryError("SMTP delivery failed") from exc
+
+    async def send_due_today_digest(
+        self,
+        *,
+        recipient: str,
+        display_name: str,
+        tasks: list[DueTodayDigestTask],
+    ) -> None:
+        settings = self._settings
+        if settings.smtp_host is None or settings.smtp_from_email is None:
+            raise EmailDeliveryError("SMTP is not configured")
+
+        subject, content = build_due_today_digest(display_name=display_name, tasks=tasks)
+        message = EmailMessage()
+        message["Subject"] = subject
+        message["From"] = str(settings.smtp_from_email)
+        message["To"] = recipient
+        message.set_content(content)
 
         try:
             await to_thread.run_sync(self._send_message, message)
