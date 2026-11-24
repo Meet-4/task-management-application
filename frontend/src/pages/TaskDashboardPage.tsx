@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 
 import { ApiError, errorMessage } from '../api/http';
 import {
@@ -220,6 +221,21 @@ export function TaskDashboardPage() {
             <span className="grid size-10 place-items-center rounded-full bg-indigo-100 text-sm font-bold text-indigo-800">
               {initials(user.displayName)}
             </span>
+            <Link
+              className="inline-flex size-10 items-center justify-center gap-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 sm:w-auto sm:px-4"
+              to="/settings/security"
+            >
+              <svg aria-hidden="true" className="size-5" viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M12 14.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7-3.1v1.2l-2 .7a6 6 0 0 1-.7 1.6l.9 1.9-.9.9-1.9-.9a6 6 0 0 1-1.6.7l-.7 2h-1.2l-.7-2a6 6 0 0 1-1.6-.7l-1.9.9-.9-.9.9-1.9a6 6 0 0 1-.7-1.6l-2-.7v-1.2l2-.7a6 6 0 0 1 .7-1.6l-.9-1.9.9-.9 1.9.9a6 6 0 0 1 1.6-.7l.7-2h1.2l.7 2a6 6 0 0 1 1.6.7l1.9-.9.9.9-.9 1.9a6 6 0 0 1 .7 1.6l2 .7Z"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="1.5"
+                />
+              </svg>
+              <span className="sr-only sm:not-sr-only">Security</span>
+            </Link>
             <button
               className="min-h-10 rounded-xl border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:cursor-not-allowed disabled:opacity-60"
               disabled={signingOut}

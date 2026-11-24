@@ -179,10 +179,12 @@ health checks, backup and restore, monitoring, incident response, rollback, and 
 - Authentication secrets in the examples are placeholders and must be replaced.
 - Passwords use Argon2id; raw refresh tokens are kept in HttpOnly cookies and only their
   SHA-256 digests are stored in PostgreSQL.
+- Password changes, one-time email reset tokens, temporary account lockouts, and log-out-all
+  session revocation are supported. Raw reset credentials are never stored.
 - The browser keeps access tokens in React memory rather than `localStorage`; reloads use the
   rotating HttpOnly refresh cookie with signed double-submit CSRF proof.
-- Production login and registration traffic requires a shared gateway or distributed rate
-  limiter before public deployment.
+- Login, registration, and password-recovery traffic is protected by a bounded per-process rate
+  limiter. Multi-replica public deployments still require a shared gateway or distributed limiter.
 - Task updates and deletions replay the exact server-issued ETag in `If-Match`; `412` conflicts
   require an explicit user decision and are never overwritten automatically.
 - CI runs frontend, backend, PostgreSQL integration, migration-parity, audit, and real-browser

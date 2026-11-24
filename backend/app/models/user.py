@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, CheckConstraint, String, UniqueConstraint, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Integer, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 if TYPE_CHECKING:
     from app.models.auth_session import AuthSession
+    from app.models.password_reset_token import PasswordResetToken
     from app.models.task import Task
 
 
@@ -36,6 +38,7 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "char_length(password_hash) BETWEEN 20 AND 255",
             name="password_hash_length",
         ),
+        CheckConstraint("failed_login_attempts >= 0", name="failed_login_attempts_nonnegative"),
     )
 
     email: Mapped[str] = mapped_column(String(320), nullable=False)
@@ -47,6 +50,16 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         default=True,
         server_default=text("true"),
     )
+    failed_login_attempts: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    locked_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
 
     tasks: Mapped[list[Task]] = relationship(
         back_populates="owner",
@@ -55,6 +68,12 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         lazy="raise",
     )
     auth_sessions: Mapped[list[AuthSession]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy="raise",
+    )
+    password_reset_tokens: Mapped[list[PasswordResetToken]] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",
         passive_deletes=True,

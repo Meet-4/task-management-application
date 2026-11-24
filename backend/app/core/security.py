@@ -32,6 +32,7 @@ _USER_SUBJECT_PREFIX: Final = "user:"
 _CSRF_KEY_CONTEXT: Final = b"task-management:csrf:v1"
 _CSRF_RANDOM_BYTES: Final = 32
 _REFRESH_TOKEN_BYTES: Final = 48
+_PASSWORD_RESET_TOKEN_BYTES: Final = 48
 _MAX_CSRF_TOKEN_LENGTH: Final = 256
 _MAX_ACCESS_TOKEN_LENGTH: Final = 4096
 _REQUIRED_ACCESS_CLAIMS: Final = (
@@ -104,6 +105,18 @@ def hash_refresh_token(refresh_token: str) -> bytes:
     """Return the fixed-size digest stored in the database instead of the credential."""
 
     return hashlib.sha256(refresh_token.encode("utf-8")).digest()
+
+
+def generate_password_reset_token() -> str:
+    """Generate a 384-bit single-use credential suitable for an email link."""
+
+    return secrets.token_urlsafe(_PASSWORD_RESET_TOKEN_BYTES)
+
+
+def hash_password_reset_token(reset_token: str) -> bytes:
+    """Return the fixed-size digest stored instead of a password-reset credential."""
+
+    return hashlib.sha256(reset_token.encode("utf-8")).digest()
 
 
 def create_access_token(

@@ -12,10 +12,11 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 TEST_DATABASE_ENV = "TASK_API_TEST_DATABASE_URL"
 BACKEND_DIR = Path(__file__).resolve().parents[2]
-APPLICATION_TABLES = {"auth_sessions", "tasks", "users"}
+APPLICATION_TABLES = {"auth_sessions", "password_reset_tokens", "tasks", "users"}
 APPLICATION_ENUMS = {"task_priority", "task_status"}
 UPDATED_AT_TRIGGERS = {
     "trg_auth_sessions_set_updated_at",
+    "trg_password_reset_tokens_set_updated_at",
     "trg_tasks_set_updated_at",
     "trg_users_set_updated_at",
 }
@@ -27,8 +28,11 @@ class SchemaSnapshot(TypedDict):
     triggers: set[str]
     functions: set[str]
     task_indexes: set[tuple[str, ...]]
+    task_search_generation: str | None
+    task_search_index_definition: str | None
     task_owner_delete_rule: str | None
     session_user_delete_rule: str | None
+    reset_user_delete_rule: str | None
 
 
 def _require_test_database_url() -> str:
@@ -97,6 +101,28 @@ def _inspect_schema(connection: Connection) -> SchemaSnapshot:
         for index in inspector.get_indexes("tasks")
         if index["column_names"] is not None
     }
+    task_search_generation = connection.scalar(
+        text(
+            """
+            SELECT is_generated || ':' || generation_expression
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'tasks'
+              AND column_name = 'search_vector'
+            """
+        )
+    )
+    task_search_index_definition = connection.scalar(
+        text(
+            """
+            SELECT indexdef
+            FROM pg_catalog.pg_indexes
+            WHERE schemaname = 'public'
+              AND tablename = 'tasks'
+              AND indexname = 'ix_tasks_search_vector'
+            """
+        )
+    )
 
     task_owner_fk = next(
         foreign_key
@@ -108,6 +134,11 @@ def _inspect_schema(connection: Connection) -> SchemaSnapshot:
         for foreign_key in inspector.get_foreign_keys("auth_sessions")
         if foreign_key["constrained_columns"] == ["user_id"]
     )
+    reset_user_fk = next(
+        foreign_key
+        for foreign_key in inspector.get_foreign_keys("password_reset_tokens")
+        if foreign_key["constrained_columns"] == ["user_id"]
+    )
 
     return {
         "tables": tables,
@@ -115,8 +146,11 @@ def _inspect_schema(connection: Connection) -> SchemaSnapshot:
         "triggers": triggers,
         "functions": functions,
         "task_indexes": task_indexes,
+        "task_search_generation": task_search_generation,
+        "task_search_index_definition": task_search_index_definition,
         "task_owner_delete_rule": task_owner_fk["options"].get("ondelete"),
         "session_user_delete_rule": session_user_fk["options"].get("ondelete"),
+        "reset_user_delete_rule": reset_user_fk["options"].get("ondelete"),
     }
 
 
@@ -197,6 +231,29 @@ async def _exercise_database_contract(database_url: str) -> None:
                 .mappings()
                 .one()
             )
+            reset_token = (
+                (
+                    await connection.execute(
+                        text(
+                            """
+                        INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
+                        VALUES (
+                            :user_id,
+                            :token_hash,
+                            CURRENT_TIMESTAMP + INTERVAL '30 minutes'
+                        )
+                        RETURNING id
+                        """
+                        ),
+                        {
+                            "user_id": user["id"],
+                            "token_hash": bytes(reversed(range(32))),
+                        },
+                    )
+                )
+                .mappings()
+                .one()
+            )
 
             await connection.execute(text("SELECT pg_sleep(0.01)"))
             updated_at = await connection.scalar(
@@ -215,8 +272,33 @@ async def _exercise_database_contract(database_url: str) -> None:
             assert task["status"] == "todo"
             assert task["priority"] == "medium"
             assert task["version"] == 1
+            initial_search_match = await connection.scalar(
+                text(
+                    """
+                    SELECT search_vector @@ websearch_to_tsquery('english', 'database contract')
+                    FROM tasks
+                    WHERE id = :task_id
+                    """
+                ),
+                {"task_id": task["id"]},
+            )
+            updated_search_match = await connection.scalar(
+                text(
+                    """
+                    UPDATE tasks
+                    SET title = 'Ship searchable release',
+                        description = 'Generated documents update automatically'
+                    WHERE id = :task_id
+                    RETURNING search_vector @@ websearch_to_tsquery('english', 'searchable release')
+                    """
+                ),
+                {"task_id": task["id"]},
+            )
+            assert initial_search_match is True
+            assert updated_search_match is True
             assert session["id"] is not None
             assert session["family_id"] is not None
+            assert reset_token["id"] is not None
             assert updated_at is not None
             assert updated_at > user["updated_at"]
 
@@ -232,8 +314,13 @@ async def _exercise_database_contract(database_url: str) -> None:
                 text("SELECT count(*) FROM auth_sessions WHERE user_id = :user_id"),
                 {"user_id": user["id"]},
             )
+            reset_count = await connection.scalar(
+                text("SELECT count(*) FROM password_reset_tokens WHERE user_id = :user_id"),
+                {"user_id": user["id"]},
+            )
             assert task_count == 0
             assert session_count == 0
+            assert reset_count == 0
     finally:
         await engine.dispose()
 
@@ -258,8 +345,15 @@ def test_initial_migration_round_trip(monkeypatch: pytest.MonkeyPatch) -> None:
         assert any(columns[:2] == ("owner_id", "status") for columns in snapshot["task_indexes"])
         assert ("owner_id", "due_at") in snapshot["task_indexes"]
         assert ("owner_id", "updated_at") in snapshot["task_indexes"]
+        assert ("search_vector",) in snapshot["task_indexes"]
+        assert snapshot["task_search_generation"] is not None
+        assert snapshot["task_search_generation"].startswith("ALWAYS:")
+        assert "setweight(to_tsvector" in snapshot["task_search_generation"]
+        assert snapshot["task_search_index_definition"] is not None
+        assert "USING gin (search_vector)" in snapshot["task_search_index_definition"]
         assert snapshot["task_owner_delete_rule"] == "CASCADE"
         assert snapshot["session_user_delete_rule"] == "CASCADE"
+        assert snapshot["reset_user_delete_rule"] == "CASCADE"
 
         command.downgrade(config, "base")
         tables, enums, triggers, functions = asyncio.run(_schema_artifacts(database_url))

@@ -74,6 +74,10 @@ describe('TaskDashboardPage', () => {
 
     expect(await screen.findByRole('heading', { name: 'Ship dashboard' })).toBeInTheDocument();
     expect(screen.getByText('Confirm all dashboard interactions')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /security/i })).toHaveAttribute(
+      'href',
+      '/settings/security',
+    );
     expect(authMocks.request).toHaveBeenCalledWith(
       '/tasks?page=1&page_size=12&sort_by=updated_at&sort_order=desc',
     );

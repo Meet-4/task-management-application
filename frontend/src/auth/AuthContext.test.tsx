@@ -49,6 +49,58 @@ function RequestProbe() {
   );
 }
 
+function SecurityProbe() {
+  const { changePassword, logoutAllDevices, request, status, user } = useAuth();
+  const [result, setResult] = useState('idle');
+
+  const change = async () => {
+    try {
+      await changePassword({
+        currentPassword: 'correct horse battery staple',
+        newPassword: 'a different horse battery staple',
+      });
+      setResult('changed');
+    } catch (error) {
+      setResult(error instanceof Error ? error.message : 'unknown error');
+    }
+  };
+
+  const revoke = async () => {
+    try {
+      await logoutAllDevices();
+      setResult('revoked');
+    } catch (error) {
+      setResult(error instanceof Error ? error.message : 'unknown error');
+    }
+  };
+
+  const load = async () => {
+    try {
+      await request('/tasks');
+      setResult('loaded');
+    } catch (error) {
+      setResult(error instanceof Error ? error.message : 'unknown error');
+    }
+  };
+
+  return (
+    <div>
+      <span>{status}</span>
+      <span>{user?.email ?? 'no user'}</span>
+      <span>{result}</span>
+      <button onClick={() => void change()} type="button">
+        Change password
+      </button>
+      <button onClick={() => void revoke()} type="button">
+        Revoke devices
+      </button>
+      <button onClick={() => void load()} type="button">
+        Load tasks
+      </button>
+    </div>
+  );
+}
+
 beforeEach(() => {
   // biome-ignore lint/suspicious/noDocumentCookie: jsdom has no Cookie Store API.
   document.cookie = 'task_csrf=; Max-Age=0; path=/';
@@ -166,4 +218,89 @@ describe('AuthProvider authenticated requests', () => {
       .mock.calls.filter(([url]) => String(url).endsWith('/auth/refresh'));
     expect(refreshCalls).toHaveLength(2);
   });
+
+  it('clears the in-memory session only after a successful password change', async () => {
+    const user = userEvent.setup();
+    // biome-ignore lint/suspicious/noDocumentCookie: jsdom has no Cookie Store API.
+    document.cookie = 'task_csrf=proof; path=/';
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(jsonResponse(authResponse('access-one')))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    render(
+      <AuthProvider>
+        <SecurityProbe />
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByText('person@example.com')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /change password/i }));
+
+    expect(await screen.findByText('changed')).toBeInTheDocument();
+    expect(screen.getByText('anonymous')).toBeInTheDocument();
+    expect(screen.getByText('no user')).toBeInTheDocument();
+    const [url, init] = vi.mocked(fetch).mock.calls[1] ?? [];
+    expect(url).toBe('http://127.0.0.1:8000/api/v1/auth/password/change');
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer access-one');
+  });
+
+  it('retains the authenticated session when logout-all fails', async () => {
+    const user = userEvent.setup();
+    // biome-ignore lint/suspicious/noDocumentCookie: jsdom has no Cookie Store API.
+    document.cookie = 'task_csrf=proof; path=/';
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(jsonResponse(authResponse('access-one')))
+      .mockResolvedValueOnce(jsonResponse({ detail: 'Unable to revoke sessions' }, 500));
+    render(
+      <AuthProvider>
+        <SecurityProbe />
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByText('person@example.com')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /revoke devices/i }));
+
+    expect(await screen.findByText('Unable to revoke sessions')).toBeInTheDocument();
+    expect(screen.getByText('authenticated')).toBeInTheDocument();
+    expect(screen.getByText('person@example.com')).toBeInTheDocument();
+  });
+
+  it.each(['Change password', 'Revoke devices'])(
+    'ignores a delayed refresh after %s clears the session',
+    async (action) => {
+      const user = userEvent.setup();
+      // biome-ignore lint/suspicious/noDocumentCookie: jsdom has no Cookie Store API.
+      document.cookie = 'task_csrf=proof; path=/';
+      let resolveRefresh: ((response: Response) => void) | undefined;
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(jsonResponse(authResponse('access-one')))
+        .mockResolvedValueOnce(jsonResponse({ detail: 'expired' }, 401))
+        .mockImplementationOnce(
+          () =>
+            new Promise<Response>((resolve) => {
+              resolveRefresh = resolve;
+            }),
+        )
+        .mockResolvedValueOnce(new Response(null, { status: 204 }));
+      render(
+        <AuthProvider>
+          <SecurityProbe />
+        </AuthProvider>,
+      );
+
+      await screen.findByText('person@example.com');
+      await user.click(screen.getByRole('button', { name: 'Load tasks' }));
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+      await user.click(screen.getByRole('button', { name: action }));
+      await screen.findByText('anonymous');
+
+      await act(async () => {
+        resolveRefresh?.(jsonResponse(authResponse('late-access-token')));
+      });
+
+      expect(await screen.findByText(/your session has changed/i)).toBeInTheDocument();
+      expect(screen.getByText('anonymous')).toBeInTheDocument();
+      expect(screen.getByText('no user')).toBeInTheDocument();
+      expect(fetch).toHaveBeenCalledTimes(4);
+    },
+  );
 });

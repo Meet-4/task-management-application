@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, type Page, test } from '@playwright/test';
 
 const apiOrigin = process.env.E2E_API_ORIGIN ?? 'http://127.0.0.1:8000';
+const webOrigin = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:5173';
 
 interface TestIdentity {
   displayName: string;
@@ -44,12 +45,19 @@ test.beforeEach(async ({ request }) => {
   expect(response.ok(), `API readiness failed: ${response.status()}`).toBeTruthy();
 });
 
-test('registers, signs out, signs in, and restores the rotating session', async ({ page }) => {
+test('completes password security and revokes every active device', async ({ browser, page }) => {
   const account = identity('Auth');
+  const newPassword = `${account.password} updated`;
   await register(page, account);
 
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByRole('link', { name: 'Security' }).click();
+  await expect(page).toHaveURL(/\/settings\/security$/);
+  await page.getByLabel('Current password').fill(account.password);
+  await page.getByLabel('New password', { exact: true }).fill(newPassword);
+  await page.getByLabel('Confirm new password').fill(newPassword);
+  await page.getByRole('button', { name: 'Change password', exact: true }).click();
   await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole('status')).toContainText('Password changed');
   await expect(
     page.getByRole('heading', { level: 1, name: 'Sign in to your workspace' }),
   ).toBeVisible();
@@ -57,11 +65,34 @@ test('registers, signs out, signs in, and restores the rotating session', async 
   await page.getByLabel('Email address').fill(account.email);
   await page.getByLabel('Password', { exact: true }).fill(account.password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('Invalid email or password');
+
+  await page.getByLabel('Password', { exact: true }).fill(newPassword);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page).toHaveURL(/\/app$/);
   await expect(page.getByRole('heading', { level: 1, name: 'My tasks' })).toBeVisible();
 
   await page.reload();
   await expect(page.getByRole('heading', { level: 1, name: 'My tasks' })).toBeVisible();
+
+  const otherContext = await browser.newContext({ baseURL: webOrigin });
+  try {
+    const otherPage = await otherContext.newPage();
+    await otherPage.goto('/login');
+    await otherPage.getByLabel('Email address').fill(account.email);
+    await otherPage.getByLabel('Password', { exact: true }).fill(newPassword);
+    await otherPage.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(otherPage).toHaveURL(/\/app$/);
+
+    await page.getByRole('link', { name: 'Security' }).click();
+    await page.getByRole('button', { name: 'Log out all devices' }).click();
+    await expect(page).toHaveURL(/\/login$/);
+
+    await otherPage.reload();
+    await expect(otherPage).toHaveURL(/\/login$/);
+  } finally {
+    await otherContext.close();
+  }
 });
 
 test('creates, edits, completes, filters, searches, and deletes tasks', async ({ page }) => {

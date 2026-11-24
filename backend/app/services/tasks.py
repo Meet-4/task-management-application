@@ -41,8 +41,9 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _task_filters(owner_id: UUID, query: TaskQuery) -> list[Any]:
+def _task_filters(owner_id: UUID, query: TaskQuery) -> tuple[list[Any], Any | None]:
     filters: list[Any] = [Task.owner_id == owner_id]
+    search_rank: Any | None = None
     if query.status is not None:
         filters.append(Task.status == query.status)
     if query.priority is not None:
@@ -52,14 +53,19 @@ def _task_filters(owner_id: UUID, query: TaskQuery) -> list[Any]:
     if query.due_to is not None:
         filters.append(Task.due_at <= query.due_to)
     if query.search is not None:
-        pattern = f"%{_escape_like(query.search)}%"
-        filters.append(
-            or_(
-                Task.title.ilike(pattern, escape="\\"),
-                Task.description.ilike(pattern, escape="\\"),
+        if any(character.isalnum() for character in query.search):
+            search_query = func.websearch_to_tsquery("english", query.search)
+            filters.append(Task.search_vector.bool_op("@@")(search_query))
+            search_rank = func.ts_rank_cd(Task.search_vector, search_query, 32)
+        else:
+            pattern = f"%{_escape_like(query.search)}%"
+            filters.append(
+                or_(
+                    Task.title.ilike(pattern, escape="\\"),
+                    Task.description.ilike(pattern, escape="\\"),
+                )
             )
-        )
-    return filters
+    return filters, search_rank
 
 
 def _sort_column(sort_by: TaskSortBy) -> InstrumentedAttribute[Any]:
@@ -120,7 +126,7 @@ async def list_tasks(
 ) -> TaskPage:
     """List one user's tasks with safe filtering, sorting, and pagination."""
 
-    filters = _task_filters(owner_id, query)
+    filters, search_rank = _task_filters(owner_id, query)
     total = int(await session.scalar(select(func.count()).select_from(Task).where(*filters)) or 0)
 
     sort_column = _sort_column(query.sort_by)
@@ -131,10 +137,15 @@ async def list_tasks(
         primary_order = sort_column.desc().nulls_last()
         secondary_order = Task.id.desc()
 
+    ordering = (
+        (search_rank.desc(), primary_order, secondary_order)
+        if search_rank is not None
+        else (primary_order, secondary_order)
+    )
     statement = (
         select(Task)
         .where(*filters)
-        .order_by(primary_order, secondary_order)
+        .order_by(*ordering)
         .offset((query.page - 1) * query.page_size)
         .limit(query.page_size)
     )

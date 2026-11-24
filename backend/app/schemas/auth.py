@@ -35,6 +35,32 @@ class LoginRequest(BaseModel):
     _normalized_email = field_validator("email", mode="before")(_normalize_email)
 
 
+class ChangePasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=15, max_length=128)
+
+
+class ForgotPasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr
+
+    _normalized_email = field_validator("email", mode="before")(_normalize_email)
+
+
+class ResetPasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=15, max_length=128)
+
+
+class PasswordResetRequestedResponse(BaseModel):
+    detail: str
+
+
 class UserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

@@ -7,13 +7,45 @@ interface ValidationIssue {
 export class ApiError extends Error {
   readonly status: number;
   readonly payload: unknown;
+  readonly retryAfterSeconds: number | null;
 
-  constructor(message: string, status: number, payload: unknown = null) {
+  constructor(
+    message: string,
+    status: number,
+    payload: unknown = null,
+    retryAfterSeconds: number | null = null,
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.payload = payload;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
+}
+
+const MAX_RETRY_AFTER_SECONDS = 3_600;
+
+export function parseRetryAfter(value: string | null, now = Date.now()): number | null {
+  if (!value) {
+    return null;
+  }
+
+  const trimmed = value.trim();
+  let seconds: number;
+  if (/^[0-9]+$/.test(trimmed)) {
+    seconds = Number(trimmed);
+  } else {
+    const timestamp = Date.parse(trimmed);
+    if (!Number.isFinite(timestamp)) {
+      return null;
+    }
+    seconds = Math.ceil((timestamp - now) / 1_000);
+  }
+
+  if (!Number.isSafeInteger(seconds) || seconds <= 0) {
+    return null;
+  }
+  return Math.min(seconds, MAX_RETRY_AFTER_SECONDS);
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -77,6 +109,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
       messageFromPayload(payload, `Request failed with status ${response.status}`),
       response.status,
       payload,
+      parseRetryAfter(response.headers.get('retry-after')),
     );
   }
 
