@@ -22,7 +22,7 @@ from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
-from app.models.enums import TaskPriority, TaskStatus, enum_values
+from app.models.enums import TaskPriority, TaskRecurrence, TaskStatus, enum_values
 
 if TYPE_CHECKING:
     from app.models.user import User
@@ -80,6 +80,17 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
         default=TaskPriority.MEDIUM,
         server_default=text("'medium'::task_priority"),
+    )
+    recurrence: Mapped[TaskRecurrence] = mapped_column(
+        Enum(
+            TaskRecurrence,
+            name="task_recurrence",
+            values_callable=enum_values,
+            validate_strings=True,
+        ),
+        nullable=False,
+        default=TaskRecurrence.NONE,
+        server_default=text("'none'::task_recurrence"),
     )
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

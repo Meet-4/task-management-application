@@ -17,7 +17,15 @@ from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import configure_mappers
 
 from app.db.base import Base
-from app.models import AuthSession, PasswordResetToken, Task, TaskPriority, TaskStatus, User
+from app.models import (
+    AuthSession,
+    PasswordResetToken,
+    Task,
+    TaskPriority,
+    TaskRecurrence,
+    TaskStatus,
+    User,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -82,6 +90,7 @@ def test_task_ownership_enums_and_versioning_are_configured() -> None:
     owner_fk = next(iter(Task.__table__.c.owner_id.foreign_keys))
     status_type = Task.__table__.c.status.type
     priority_type = Task.__table__.c.priority.type
+    recurrence_type = Task.__table__.c.recurrence.type
 
     assert owner_fk.target_fullname == "users.id"
     assert owner_fk.ondelete == "CASCADE"
@@ -91,6 +100,11 @@ def test_task_ownership_enums_and_versioning_are_configured() -> None:
     assert isinstance(priority_type, Enum)
     assert priority_type.name == "task_priority"
     assert priority_type.enums == [priority.value for priority in TaskPriority]
+    assert isinstance(recurrence_type, Enum)
+    assert recurrence_type.name == "task_recurrence"
+    assert recurrence_type.enums == [value.value for value in TaskRecurrence]
+    assert Task.__table__.c.recurrence.nullable is False
+    assert str(Task.__table__.c.recurrence.server_default.arg) == "'none'::task_recurrence"
     assert Task.__mapper__.version_id_col is Task.__table__.c.version
 
 

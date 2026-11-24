@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import calendar
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, NoReturn
@@ -9,7 +11,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
-from app.models import Task, TaskStatus
+from app.models import Task, TaskRecurrence, TaskStatus
 from app.schemas.task import SortOrder, TaskCreate, TaskQuery, TaskSortBy, TaskUpdate
 
 RESTORE_WINDOW = timedelta(minutes=5)
@@ -43,6 +45,66 @@ class TaskPage:
     page: int
     page_size: int
     pages: int
+
+
+@dataclass(frozen=True, slots=True)
+class TaskUpdateResult:
+    """Updated task plus the regenerated successor created by completion."""
+
+    task: Task
+    next_task_id: UUID | None
+
+
+def next_occurrence(base: datetime, recurrence: TaskRecurrence) -> datetime:
+    """Shift one occurrence forward without leaving the month-end sane zone."""
+    if base.tzinfo is None or base.utcoffset() is None:
+        raise ValueError("recurrence anchors must include a timezone offset")
+
+    if recurrence is TaskRecurrence.DAILY:
+        return base + timedelta(days=1)
+    if recurrence is TaskRecurrence.WEEKLY:
+        return base + timedelta(weeks=1)
+    if recurrence is TaskRecurrence.MONTHLY:
+        year, month = (base.year + 1, 1) if base.month == 12 else (base.year, base.month + 1)
+        day = min(base.day, calendar.monthrange(year, month)[1])
+        return base.replace(year=year, month=month, day=day)
+    raise ValueError(f"unsupported recurrence cadence: {recurrence}")
+
+
+def should_regenerate(
+    *,
+    previous_status: TaskStatus,
+    changes: Mapping[str, Any],
+    updated_recurrence: TaskRecurrence,
+) -> bool:
+    """Regenerate only when a recurring task transitions into ``done``."""
+    return (
+        changes.get("status") is TaskStatus.DONE
+        and previous_status is not TaskStatus.DONE
+        and updated_recurrence is not TaskRecurrence.NONE
+    )
+
+
+def build_next_task(
+    *,
+    completed: Task,
+    original_due_at: datetime | None,
+    completed_at: datetime,
+) -> Task:
+    """Create the fresh successor instance for a finished recurring task."""
+    if completed.recurrence is TaskRecurrence.NONE:
+        raise ValueError("cannot regenerate a task without a recurrence cadence")
+
+    anchor = original_due_at if original_due_at is not None else completed_at
+    return Task(
+        owner_id=completed.owner_id,
+        title=completed.title,
+        description=completed.description,
+        status=TaskStatus.TODO,
+        priority=completed.priority,
+        recurrence=completed.recurrence,
+        due_at=next_occurrence(anchor, completed.recurrence),
+    )
 
 
 def _escape_like(value: str) -> str:
@@ -100,6 +162,7 @@ async def create_task(
         description=data.description,
         status=data.status,
         priority=data.priority,
+        recurrence=data.recurrence,
         due_at=data.due_at,
         remind_me=data.remind_me,
     )
@@ -201,10 +264,28 @@ async def update_task(
     task_id: UUID,
     expected_version: int,
     data: TaskUpdate,
-) -> Task:
-    """Atomically update a task only when its client version is current."""
+    completed_at: datetime | None = None,
+) -> TaskUpdateResult:
+    """Atomically update a task only when its client version is current.
+
+    Completing a recurring task also creates its fresh successor in the same
+    transaction, and the successor id is returned for the API response.
+    """
 
     changes = data.model_dump(exclude_unset=True)
+    current_state = (
+        await session.execute(
+            select(
+                Task.status,
+                Task.recurrence,
+                Task.due_at,
+            ).where(
+                Task.id == task_id,
+                Task.owner_id == owner_id,
+                Task.version == expected_version,
+            )
+        )
+    ).one_or_none()
     statement = (
         update(Task)
         .where(
@@ -216,17 +297,34 @@ async def update_task(
         .returning(Task)
         .execution_options(synchronize_session=False)
     )
+    next_task_id: UUID | None = None
     try:
+        if current_state is None:
+            await _raise_write_failure(session, owner_id=owner_id, task_id=task_id)
         task = (await session.scalars(statement)).one_or_none()
         if task is None:
             await _raise_write_failure(session, owner_id=owner_id, task_id=task_id)
+        if should_regenerate(
+            previous_status=current_state.status,
+            changes=changes,
+            updated_recurrence=task.recurrence,
+        ):
+            finished_at = completed_at if completed_at is not None else datetime.now(UTC)
+            next_task = build_next_task(
+                completed=task,
+                original_due_at=current_state.due_at,
+                completed_at=finished_at,
+            )
+            session.add(next_task)
+            await session.flush()
+            next_task_id = next_task.id
         await session.commit()
     except (TaskNotFoundError, TaskVersionConflictError):
         raise
     except Exception:
         await session.rollback()
         raise
-    return task
+    return TaskUpdateResult(task=task, next_task_id=next_task_id)
 
 
 async def delete_task(

@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 TEST_DATABASE_ENV = "TASK_API_TEST_DATABASE_URL"
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 APPLICATION_TABLES = {"auth_sessions", "password_reset_tokens", "tasks", "users"}
-APPLICATION_ENUMS = {"task_priority", "task_status"}
+APPLICATION_ENUMS = {"task_priority", "task_recurrence", "task_status"}
 UPDATED_AT_TRIGGERS = {
     "trg_auth_sessions_set_updated_at",
     "trg_password_reset_tokens_set_updated_at",
