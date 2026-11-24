@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { ApiError, errorMessage } from '../api/http';
@@ -21,6 +21,7 @@ import { TaskListSkeleton } from '../components/tasks/TaskListSkeleton';
 import { TaskPagination } from '../components/tasks/TaskPagination';
 import { TaskToolbar } from '../components/tasks/TaskToolbar';
 import { useTaskList } from '../tasks/useTaskList';
+import { useTaskViewPreference } from '../tasks/taskView';
 
 const initials = (displayName: string): string =>
   displayName
@@ -33,6 +34,8 @@ const initials = (displayName: string): string =>
 export function TaskDashboardPage() {
   const { logout, request, user } = useAuth();
   const taskList = useTaskList(request);
+  const { view, setView } = useTaskViewPreference();
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState('');
@@ -293,6 +296,9 @@ export function TaskDashboardPage() {
           onChange={taskList.updateFilters}
           onClear={taskList.clearFilters}
           refreshing={taskList.refreshing}
+          searchInputRef={searchInputRef}
+          view={view}
+          onViewChange={setView}
         />
 
         <section className="mt-6" aria-labelledby="task-list-title">
