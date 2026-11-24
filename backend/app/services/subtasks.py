@@ -96,6 +96,8 @@ async def list_subtasks(
 ) -> list[Subtask]:
     """List one owner-visible task's checklist in display order."""
 
+    await get_task_current_version(session, owner_id=owner_id, task_id=task_id)
+
     statement = (
         select(Subtask)
         .join(Task, Task.id == Subtask.task_id)

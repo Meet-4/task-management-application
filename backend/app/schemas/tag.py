@@ -29,7 +29,7 @@ class TagCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=50)
-    color: str | None = Field(default=None, max_length=7)
+    color: str | None = Field(default=None, max_length=7, validate_default=True)
 
     _trim_name = field_validator("name", mode="before")(_strip_required_text)
     _normalize_color = field_validator("color", mode="before")(_normalize_color)

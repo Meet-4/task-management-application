@@ -167,5 +167,10 @@ async def detach_task_tag(
     except task_service.TaskVersionConflictError as exc:
         raise _version_conflict(task_id, exc.current_version) from exc
 
-    _set_task_headers(response, task_id=task_id, version=new_version)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return Response(
+        status_code=status.HTTP_204_NO_CONTENT,
+        headers={
+            "ETag": task_etag(task_id, new_version),
+            "Cache-Control": "private, no-store",
+        },
+    )
