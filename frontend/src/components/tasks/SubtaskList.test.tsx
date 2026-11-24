@@ -7,12 +7,15 @@ import { SubtaskList } from './SubtaskList';
 
 const task: Task = {
   createdAt: '2026-11-18T09:00:00Z',
+  deletedAt: null,
   description: null,
   dueAt: null,
   etag: '"task-1-v1"',
   id: 'task-1',
   ownerId: 'user-1',
   priority: 'high',
+  recurrence: 'none',
+  remindMe: false,
   status: 'todo',
   title: 'Ship dashboard',
   updatedAt: '2026-11-18T10:00:00Z',
@@ -32,12 +35,15 @@ const wireSubtask = (overrides: Record<string, unknown> = {}) => ({
 
 const wireTask = (overrides: Record<string, unknown> = {}) => ({
   created_at: '2026-11-18T09:00:00Z',
+  deleted_at: null,
   description: null,
   due_at: null,
   etag: '"task-1-v2"',
   id: 'task-1',
   owner_id: 'user-1',
   priority: 'high',
+  recurrence: 'none',
+  remind_me: false,
   status: 'todo',
   title: 'Ship dashboard',
   updated_at: '2026-11-18T10:00:00Z',
