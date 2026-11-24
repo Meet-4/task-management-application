@@ -6,7 +6,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.models import Subtask, Task
+from app.models import Subtask, Task, TaskStatus
 from app.schemas.subtask import SubtaskCreate, SubtaskUpdate
 from app.services.tasks import TaskNotFoundError, TaskVersionConflictError
 
@@ -179,6 +179,25 @@ async def update_subtask(
             task_id=task_id,
             expected_version=expected_version,
         )
+        if changes.get("is_done") is True:
+            remaining = await session.scalar(
+                select(func.count())
+                .select_from(Subtask)
+                .where(Subtask.task_id == task_id, Subtask.is_done.is_(False))
+            )
+            total = await session.scalar(
+                select(func.count()).select_from(Subtask).where(Subtask.task_id == task_id)
+            )
+            if remaining == 0 and (total or 0) > 0:
+                await session.execute(
+                    update(Task)
+                    .where(
+                        Task.id == task_id,
+                        Task.owner_id == owner_id,
+                        Task.status != TaskStatus.DONE,
+                    )
+                    .values(status=TaskStatus.DONE)
+                )
         await session.commit()
     except (SubtaskNotFoundError, TaskNotFoundError, TaskVersionConflictError):
         raise
