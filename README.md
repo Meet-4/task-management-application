@@ -179,6 +179,8 @@ health checks, backup and restore, monitoring, incident response, rollback, and 
 - Authentication secrets in the examples are placeholders and must be replaced.
 - Passwords use Argon2id; raw refresh tokens are kept in HttpOnly cookies and only their
   SHA-256 digests are stored in PostgreSQL.
+- Password changes, one-time email reset tokens, temporary account lockouts, and log-out-all
+  session revocation are supported. Raw reset credentials are never stored.
 - The browser keeps access tokens in React memory rather than `localStorage`; reloads use the
   rotating HttpOnly refresh cookie with signed double-submit CSRF proof.
 - Login, registration, and password-recovery traffic is protected by a bounded per-process rate

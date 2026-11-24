@@ -6,8 +6,11 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import cast
 
+from fastapi.testclient import TestClient
 from starlette.types import Message, Receive, Scope, Send
 
+from app.core.config import Settings
+from app.main import create_app
 from app.middleware.auth_rate_limit import AuthRateLimitMiddleware
 
 
@@ -183,3 +186,16 @@ async def test_concurrent_attempts_are_counted_atomically() -> None:
     )
 
     assert sorted(response.status for response in responses) == [204, 429]
+
+
+def test_browser_can_read_retry_after_on_rate_limit(test_settings: Settings) -> None:
+    settings = test_settings.model_copy(update={"auth_rate_limit_login_requests": 1})
+    with TestClient(create_app(settings)) as client:
+        headers = {"Origin": "http://localhost:5173"}
+        first = client.post("/api/v1/auth/login", json={}, headers=headers)
+        assert first.status_code == 422
+        limited = client.post("/api/v1/auth/login", json={}, headers=headers)
+    assert limited.status_code == 429
+    assert int(limited.headers["retry-after"]) > 0
+    assert "retry-after" in limited.headers["access-control-expose-headers"].lower()
+    assert limited.headers["cache-control"] == "no-store"

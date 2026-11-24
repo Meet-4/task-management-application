@@ -17,7 +17,7 @@ from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import configure_mappers
 
 from app.db.base import Base
-from app.models import AuthSession, Task, TaskPriority, TaskStatus, User
+from app.models import AuthSession, PasswordResetToken, Task, TaskPriority, TaskStatus, User
 
 
 @pytest.fixture(autouse=True)
@@ -28,10 +28,16 @@ def configured_mappers() -> Iterator[None]:
 
 
 def test_all_models_are_registered_on_shared_metadata() -> None:
-    assert set(Base.metadata.tables) == {"auth_sessions", "tasks", "users"}
+    assert set(Base.metadata.tables) == {
+        "auth_sessions",
+        "password_reset_tokens",
+        "tasks",
+        "users",
+    }
     assert User.metadata is Base.metadata
     assert Task.metadata is Base.metadata
     assert AuthSession.metadata is Base.metadata
+    assert PasswordResetToken.metadata is Base.metadata
 
 
 def test_every_table_uses_uuid_primary_key_and_timezone_timestamps() -> None:
@@ -64,7 +70,12 @@ def test_user_identity_constraints_are_database_enforced() -> None:
         "ck_users_email_length",
         "ck_users_trimmed_display_name",
         "ck_users_display_name_length",
+        "ck_users_failed_login_attempts_nonnegative",
     }.issubset(check_names)
+    assert User.__table__.c.failed_login_attempts.nullable is False
+    assert str(User.__table__.c.failed_login_attempts.server_default.arg) == "0"
+    assert isinstance(User.__table__.c.locked_until.type, DateTime)
+    assert User.__table__.c.locked_until.type.timezone is True
 
 
 def test_task_ownership_enums_and_versioning_are_configured() -> None:
@@ -153,11 +164,49 @@ def test_auth_sessions_support_cascade_and_single_use_rotation() -> None:
     )
 
 
+def test_password_reset_tokens_store_only_digests_and_expiry_state() -> None:
+    reset_table = cast(Table, PasswordResetToken.__table__)
+    user_fk = next(
+        constraint
+        for constraint in reset_table.constraints
+        if isinstance(constraint, ForeignKeyConstraint)
+    )
+    check_names = {
+        constraint.name
+        for constraint in reset_table.constraints
+        if isinstance(constraint, CheckConstraint)
+    }
+
+    assert user_fk.referred_table is User.__table__
+    assert user_fk.ondelete == "CASCADE"
+    assert isinstance(reset_table.c.token_hash.type, LargeBinary)
+    assert reset_table.c.token_hash.type.length == 32
+    assert any(
+        isinstance(constraint, UniqueConstraint)
+        and tuple(constraint.columns.keys()) == ("token_hash",)
+        for constraint in reset_table.constraints
+    )
+    assert {
+        "ck_password_reset_tokens_token_hash_length",
+        "ck_password_reset_tokens_expiration_after_creation",
+        "ck_password_reset_tokens_use_after_creation",
+    }.issubset(check_names)
+    active_index = next(
+        index
+        for index in reset_table.indexes
+        if index.name == "ix_password_reset_tokens_user_active"
+    )
+    assert tuple(active_index.columns.keys()) == ("user_id", "expires_at")
+    assert active_index.dialect_options["postgresql"]["where"] is not None
+
+
 def test_relationships_prevent_implicit_async_lazy_loading() -> None:
     assert User.tasks.property.lazy == "raise"
     assert User.auth_sessions.property.lazy == "raise"
+    assert User.password_reset_tokens.property.lazy == "raise"
     assert Task.owner.property.lazy == "raise"
     assert AuthSession.user.property.lazy == "raise"
+    assert PasswordResetToken.user.property.lazy == "raise"
 
 
 def test_metadata_names_every_constraint_and_index() -> None:

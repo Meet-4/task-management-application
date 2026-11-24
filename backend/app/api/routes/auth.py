@@ -4,7 +4,17 @@ import hmac
 from datetime import UTC, datetime
 from typing import Annotated, cast
 
-from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Request, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Cookie,
+    Depends,
+    Header,
+    HTTPException,
+    Request,
+    Response,
+    status,
+)
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,28 +22,53 @@ from app.api.dependencies.auth import CurrentUser
 from app.core.config import Settings
 from app.core.security import CSRF_COOKIE_NAME, REFRESH_COOKIE_NAME
 from app.db.session import get_db_session
-from app.schemas.auth import AuthResponse, LoginRequest, RegisterRequest, UserResponse
+from app.schemas.auth import (
+    AuthResponse,
+    ChangePasswordRequest,
+    ForgotPasswordRequest,
+    LoginRequest,
+    PasswordResetRequestedResponse,
+    RegisterRequest,
+    ResetPasswordRequest,
+    UserResponse,
+)
 from app.services.auth import (
+    AccountLockedError,
     AuthResult,
     CsrfValidationError,
     EmailAlreadyRegisteredError,
     InactiveUserError,
     InvalidCredentialsError,
+    InvalidCurrentPasswordError,
+    InvalidPasswordResetTokenError,
     InvalidRefreshTokenError,
+    PasswordReuseError,
     authenticate_user,
+    change_password,
+    logout_all_devices,
     register_user,
+    request_password_reset,
+    reset_password,
     revoke_refresh_session,
     rotate_refresh_session,
 )
+from app.services.email import BackgroundMailer, Mailer
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
 
 REFRESH_COOKIE_PATH = "/api/v1/auth"
 CSRF_COOKIE_PATH = "/"
+PASSWORD_RESET_REQUESTED_DETAIL = (
+    "If an account matches that email, password reset instructions are on the way."  # noqa: S105
+)
 
 
 def _settings(request: Request) -> Settings:
     return cast(Settings, request.app.state.settings)
+
+
+def _mailer(request: Request) -> Mailer:
+    return cast(Mailer, request.app.state.mailer)
 
 
 def _auth_response(result: AuthResult) -> AuthResponse:
@@ -164,7 +199,10 @@ async def register(
         "Authenticates an account, returns a short-lived bearer token, and sets rotating "
         "refresh and CSRF cookies."
     ),
-    responses={401: {"description": "Invalid email or password"}},
+    responses={
+        401: {"description": "Invalid email or password"},
+        429: {"description": "Authentication attempts are temporarily locked"},
+    },
 )
 async def login(
     payload: LoginRequest,
@@ -180,6 +218,12 @@ async def login(
             password=payload.password,
             settings=settings,
         )
+    except AccountLockedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many authentication attempts. Try again later.",
+            headers={"Retry-After": str(exc.retry_after), "Cache-Control": "no-store"},
+        ) from exc
     except (InactiveUserError, InvalidCredentialsError) as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -189,6 +233,116 @@ async def login(
 
     _set_auth_cookies(response, result, settings)
     return _auth_response(result)
+
+
+@router.post(
+    "/password/change",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Change the current password",
+    description="Verifies the current password, replaces it, and revokes all refresh sessions.",
+    responses={400: {"description": "Current password is invalid or the new password is reused"}},
+)
+async def change_account_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    current_user: CurrentUser,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> Response:
+    try:
+        await change_password(
+            session,
+            user_id=current_user.id,
+            current_password=payload.current_password,
+            new_password=payload.new_password,
+        )
+    except InvalidCurrentPasswordError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect",
+        ) from exc
+    except PasswordReuseError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must differ from the current password",
+        ) from exc
+
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    _clear_auth_cookies(response, _settings(request))
+    return response
+
+
+@router.post(
+    "/password/forgot",
+    response_model=PasswordResetRequestedResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Request password reset instructions",
+    description="Always returns the same response so account existence remains private.",
+)
+async def forgot_password(
+    payload: ForgotPasswordRequest,
+    request: Request,
+    response: Response,
+    background_tasks: BackgroundTasks,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> PasswordResetRequestedResponse:
+    await request_password_reset(
+        session,
+        email=str(payload.email),
+        settings=_settings(request),
+        mailer=BackgroundMailer(_mailer(request), background_tasks),
+    )
+    _set_no_store_headers(response)
+    return PasswordResetRequestedResponse(detail=PASSWORD_RESET_REQUESTED_DETAIL)
+
+
+@router.post(
+    "/password/reset",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Reset a password with a single-use token",
+    responses={400: {"description": "Reset token is invalid, expired, consumed, or reused"}},
+)
+async def reset_account_password(
+    payload: ResetPasswordRequest,
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> Response:
+    try:
+        await reset_password(
+            session,
+            reset_token=payload.token,
+            new_password=payload.new_password,
+        )
+    except InvalidPasswordResetTokenError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password reset token is invalid or expired",
+        ) from exc
+    except PasswordReuseError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must differ from the current password",
+        ) from exc
+
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    _clear_auth_cookies(response, _settings(request))
+    return response
+
+
+@router.post(
+    "/logout-all",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Log out all devices",
+    description="Revokes every active refresh session for the authenticated user.",
+)
+async def logout_all(
+    request: Request,
+    current_user: CurrentUser,
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> Response:
+    await logout_all_devices(session, user_id=current_user.id)
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    _clear_auth_cookies(response, _settings(request))
+    return response
 
 
 @router.post(

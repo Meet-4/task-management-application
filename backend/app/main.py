@@ -12,9 +12,10 @@ from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.db.session import create_db_engine, create_session_factory
 from app.middleware.auth_rate_limit import AuthRateLimitMiddleware
+from app.services.email import Mailer, SmtpMailer
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, mailer: Mailer | None = None) -> FastAPI:
     application_settings = settings or get_settings()
     configure_logging(application_settings.log_level)
 
@@ -43,6 +44,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     application.state.settings = application_settings
+    application.state.mailer = mailer or SmtpMailer(application_settings)
 
     application.add_middleware(
         AuthRateLimitMiddleware,
@@ -71,7 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "X-CSRF-Token",
                 "X-Request-ID",
             ],
-            expose_headers=["ETag", "Location"],
+            expose_headers=["ETag", "Location", "Retry-After"],
         )
 
     application.add_middleware(

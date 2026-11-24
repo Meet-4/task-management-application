@@ -2,7 +2,7 @@ from functools import lru_cache
 from typing import Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import EmailStr, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_DATABASE_URL = (
@@ -54,12 +54,29 @@ class Settings(BaseSettings):
     )
     auth_rate_limit_max_keys: int = Field(default=10_000, ge=100, le=1_000_000)
 
+    login_lockout_max_attempts: int = Field(default=5, ge=2, le=50)
+    login_lockout_seconds: int = Field(default=900, ge=30, le=86_400)
+
+    password_reset_token_ttl_minutes: int = Field(default=30, ge=5, le=1_440)
+    password_reset_url: str = "http://127.0.0.1:5173/reset-password"  # noqa: S105
+    smtp_host: str | None = Field(default=None, min_length=1, max_length=255)
+    smtp_port: int = Field(default=587, ge=1, le=65_535)
+    smtp_username: str | None = Field(default=None, min_length=1, max_length=320)
+    smtp_password: SecretStr | None = None
+    smtp_from_email: EmailStr | None = None
+    smtp_starttls: bool = True
+    smtp_ssl: bool = False
+    smtp_timeout_seconds: int = Field(default=10, ge=1, le=60)
+
     cookie_secure: bool = False
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"
 
     @model_validator(mode="after")
     def validate_security_configuration(self) -> Self:
         jwt_secret = self.jwt_secret_key.get_secret_value()
+        smtp_password = (
+            self.smtp_password.get_secret_value() if self.smtp_password is not None else None
+        )
 
         if self.database_url.startswith("postgresql://"):
             self.database_url = self.database_url.replace(
@@ -73,6 +90,34 @@ class Settings(BaseSettings):
 
         if self.cookie_samesite == "none" and not self.cookie_secure:
             raise ValueError("SameSite=None cookies must also be secure")
+
+        reset_url = urlsplit(self.password_reset_url)
+        if (
+            reset_url.scheme.lower() not in {"http", "https"}
+            or not reset_url.netloc
+            or reset_url.username is not None
+            or reset_url.password is not None
+            or bool(reset_url.query or reset_url.fragment)
+        ):
+            raise ValueError(
+                "PASSWORD_RESET_URL must be an HTTP(S) URL without query or fragment or credentials"
+            )
+
+        if self.smtp_ssl and self.smtp_starttls:
+            raise ValueError("SMTP_SSL and SMTP_STARTTLS cannot both be enabled")
+        if (self.smtp_username is None) != (smtp_password is None):
+            raise ValueError("SMTP_USERNAME and SMTP_PASSWORD must be configured together")
+        smtp_configured = any(
+            value is not None
+            for value in (
+                self.smtp_host,
+                self.smtp_username,
+                smtp_password,
+                self.smtp_from_email,
+            )
+        )
+        if smtp_configured and (self.smtp_host is None or self.smtp_from_email is None):
+            raise ValueError("SMTP_HOST and SMTP_FROM_EMAIL are required when SMTP is configured")
 
         if self.environment == "production":
             if self.debug:
@@ -97,6 +142,12 @@ class Settings(BaseSettings):
                 for origin in self.cors_origins
             ):
                 raise ValueError("Production CORS origins must use HTTPS")
+            if reset_url.scheme.lower() != "https":
+                raise ValueError("PASSWORD_RESET_URL must use HTTPS in production")
+            if self.smtp_host is None or self.smtp_from_email is None:
+                raise ValueError("SMTP must be configured in production")
+            if not self.smtp_ssl and not self.smtp_starttls:
+                raise ValueError("SMTP must use TLS in production")
 
         return self
 

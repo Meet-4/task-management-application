@@ -56,6 +56,17 @@ Authentication limits are configured with the `TASK_API_AUTH_RATE_LIMIT_*` value
 not trust user-supplied forwarding headers. Keep the TLS edge's shared limiter enabled: each API
 process has its own bounded in-memory window, and restarting a process clears its counters.
 
+Password recovery additionally requires `TASK_API_PASSWORD_RESET_URL` and the
+`TASK_API_SMTP_*` settings. Production startup rejects a non-HTTPS reset URL or incomplete SMTP
+configuration. Unencrypted SMTP is rejected in production. Use either implicit TLS
+(`SMTP_SSL=true`, `SMTP_STARTTLS=false`) or STARTTLS, never both. Treat the SMTP
+password as a secret and monitor mail delivery failures without logging recipients or reset links.
+Recovery messages are sent after the HTTP response, so SMTP latency does not expose account
+existence. Delivery is best-effort within the API process; a restart can interrupt it. Users can
+request a fresh link if mail does not arrive. Configure delivery monitoring before deployment.
+Account lockout thresholds use `TASK_API_LOGIN_LOCKOUT_MAX_ATTEMPTS` and
+`TASK_API_LOGIN_LOCKOUT_SECONDS`; the database preserves them across API restarts.
+
 ## First deployment
 
 Set a shell variable for the environment-file path to keep commands consistent:

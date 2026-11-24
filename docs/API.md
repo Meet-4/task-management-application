@@ -14,6 +14,10 @@ Local base URL: `http://127.0.0.1:8000`
 | `POST` | `/api/v1/auth/login` | Authenticate an existing account. |
 | `POST` | `/api/v1/auth/refresh` | Rotate the refresh session and issue a new access token. |
 | `POST` | `/api/v1/auth/logout` | Revoke the current refresh session and clear its cookies. |
+| `POST` | `/api/v1/auth/logout-all` | Revoke every refresh session for the authenticated user. |
+| `POST` | `/api/v1/auth/password/change` | Verify and replace the current password, then revoke all sessions. |
+| `POST` | `/api/v1/auth/password/forgot` | Request generic email reset instructions. |
+| `POST` | `/api/v1/auth/password/reset` | Consume a single-use reset token and replace the password. |
 | `GET` | `/api/v1/auth/me` | Return the user represented by a valid bearer token. |
 
 Registration accepts a normalized email address, a display name, and a 15-128 character
@@ -72,6 +76,35 @@ without valid CSRF proof receive `403`.
 
 In production, both cookies are `Secure`; `task_refresh` remains HttpOnly. Token-bearing
 responses include `Cache-Control: no-store` and `Pragma: no-cache`.
+
+Login failures are counted persistently per account. Reaching the configured threshold returns
+`429` with `Retry-After` until the temporary lock expires. The response remains generic, and the
+separate bounded in-memory limiter protects login, registration, and password-reset requests by
+direct client address.
+
+Password-reset requests always return `202` with the same message, including for unknown or
+inactive accounts and delivery failures. Reset credentials are generated from 48 random bytes;
+only their SHA-256 digests are stored. A new request invalidates earlier unused credentials, and a
+successful reset consumes the credential, clears any login lock, and revokes every refresh session.
+
+### Password recovery and account security
+
+| Endpoint suffix | Authentication | JSON body | Success |
+| --- | --- | --- | --- |
+| `/password/change` | Bearer token | `{"current_password":"...","new_password":"..."}` | `204`, clears cookies and revokes all sessions and unused reset links. |
+| `/password/forgot` | None | `{"email":"person@example.com"}` | `202` with a generic `detail` message. |
+| `/password/reset` | Reset token in body | `{"token":"...","new_password":"..."}` | `204`, clears cookies and revokes all sessions and unused reset links. |
+| `/logout-all` | Bearer token | No body | `204`, clears cookies and revokes all sessions. |
+
+All suffixes above are relative to `/api/v1/auth`. New passwords must contain 15–128
+characters and differ from the current password. Invalid current passwords, reused passwords,
+and invalid, expired, or consumed reset tokens return `400`. Invalid request fields return
+`422`; invalid bearer sessions return `401`. Recovery responses are not cacheable.
+Login and recovery rate limits return `429` with `Retry-After` in seconds, exposed to
+cross-origin browser clients. Reset links expire after 30 minutes by default.
+
+Session creation, rotation, and account-wide revocation are serialized per user, so a
+concurrent refresh cannot preserve an older session through password change or logout-all.
 
 ## Task endpoints
 
@@ -183,6 +216,8 @@ update.
   inactive account.
 - Missing, malformed, expired, revoked, or replayed sessions return a generic `401`.
 - Invalid CSRF proof returns `403`.
+- Temporary account and client limits return `429` with `Retry-After`.
+- Invalid, expired, or consumed reset credentials return a generic `400`.
 - Task writes enforce the `If-Match` preconditions described above.
 - Request validation failures return FastAPI's structured `422` response.
 
@@ -193,6 +228,8 @@ update.
 - Terminate TLS before the API and keep `TASK_API_COOKIE_SECURE=true`.
 - Configure exact CORS origins and trusted hosts; wildcard production CORS origins are
   rejected.
+- Configure the public HTTPS reset URL and SMTP host, sender, TLS mode, and credentials. Keep SMTP
+  credentials in the same secret manager as database and JWT secrets.
 - Apply shared rate limits for registration and login at the API gateway or another
   distributed store. A per-process limiter is not sufficient across replicas.
 - Apply `alembic upgrade head` before starting a new API release.

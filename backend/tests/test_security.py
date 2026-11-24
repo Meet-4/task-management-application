@@ -13,8 +13,10 @@ from app.core.security import (
     create_access_token,
     create_csrf_token,
     decode_access_token,
+    generate_password_reset_token,
     generate_refresh_token,
     hash_password,
+    hash_password_reset_token,
     hash_refresh_token,
     validate_csrf_token,
     verify_password,
@@ -90,6 +92,16 @@ def test_refresh_tokens_are_random_and_only_fixed_size_digests_are_stored() -> N
     assert len(first) >= 64
     assert len(hash_refresh_token(first)) == 32
     assert hash_refresh_token(first) == hashlib.sha256(first.encode()).digest()
+
+
+def test_password_reset_tokens_are_random_and_only_digests_are_stored() -> None:
+    first = generate_password_reset_token()
+    second = generate_password_reset_token()
+
+    assert first != second
+    assert len(first) >= 64
+    assert len(hash_password_reset_token(first)) == 32
+    assert hash_password_reset_token(first) == hashlib.sha256(first.encode()).digest()
 
 
 def test_access_token_round_trip_has_expected_identity_claims(test_settings: Settings) -> None:

@@ -1,7 +1,13 @@
 import pytest
 from pydantic import ValidationError
 
-from app.schemas.auth import LoginRequest, RegisterRequest
+from app.schemas.auth import (
+    ChangePasswordRequest,
+    ForgotPasswordRequest,
+    LoginRequest,
+    RegisterRequest,
+    ResetPasswordRequest,
+)
 
 
 def test_registration_normalizes_identity_fields_and_accepts_passphrases() -> None:
@@ -66,3 +72,43 @@ def test_login_normalizes_email_and_enforces_password_transport_bounds() -> None
         LoginRequest(email="person@example.com", password="")
     with pytest.raises(ValidationError):
         LoginRequest(email="person@example.com", password="x" * 129)
+
+
+def test_password_change_requires_bounded_current_and_strong_new_password() -> None:
+    payload = ChangePasswordRequest(
+        current_password="current password value",
+        new_password="a different secure passphrase",
+    )
+
+    assert payload.current_password == "current password value"  # noqa: S105
+    assert payload.new_password == "a different secure passphrase"  # noqa: S105
+
+    with pytest.raises(ValidationError):
+        ChangePasswordRequest(current_password="", new_password="x" * 15)
+    with pytest.raises(ValidationError):
+        ChangePasswordRequest(current_password="current", new_password="x" * 14)
+    with pytest.raises(ValidationError):
+        ChangePasswordRequest(current_password="current", new_password="x" * 129)
+
+
+def test_forgot_password_normalizes_email_without_revealing_identity() -> None:
+    payload = ForgotPasswordRequest(email="  PERSON@Example.COM ")
+
+    assert str(payload.email) == "person@example.com"
+
+    with pytest.raises(ValidationError):
+        ForgotPasswordRequest(email="not-an-email")
+
+
+def test_password_reset_requires_bounded_token_and_strong_password() -> None:
+    payload = ResetPasswordRequest(token="opaque-reset-token", new_password="x" * 15)
+
+    assert payload.token == "opaque-reset-token"  # noqa: S105
+    assert payload.new_password == "x" * 15
+
+    with pytest.raises(ValidationError):
+        ResetPasswordRequest(token="", new_password="x" * 15)
+    with pytest.raises(ValidationError):
+        ResetPasswordRequest(token="x" * 257, new_password="x" * 15)
+    with pytest.raises(ValidationError):
+        ResetPasswordRequest(token="opaque-reset-token", new_password="x" * 14)
