@@ -10,6 +10,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     LargeBinary,
+    String,
     Table,
     UniqueConstraint,
 )
@@ -20,11 +21,14 @@ from app.db.base import Base
 from app.models import (
     AuthSession,
     PasswordResetToken,
+    Subtask,
+    Tag,
     Task,
     TaskPriority,
     TaskRecurrence,
     TaskStatus,
     User,
+    task_tags,
 )
 
 
@@ -39,6 +43,9 @@ def test_all_models_are_registered_on_shared_metadata() -> None:
     assert set(Base.metadata.tables) == {
         "auth_sessions",
         "password_reset_tokens",
+        "subtasks",
+        "tags",
+        "task_tags",
         "tasks",
         "users",
     }
@@ -49,7 +56,10 @@ def test_all_models_are_registered_on_shared_metadata() -> None:
 
 
 def test_every_table_uses_uuid_primary_key_and_timezone_timestamps() -> None:
+    association_tables = {"task_tags"}
     for table in Base.metadata.sorted_tables:
+        if table.name in association_tables:
+            continue
         assert [column.name for column in table.primary_key.columns] == ["id"]
         assert table.c.id.type.python_type is not str
         id_default = table.c.id.server_default
@@ -61,6 +71,17 @@ def test_every_table_uses_uuid_primary_key_and_timezone_timestamps() -> None:
         assert isinstance(updated_at_type, DateTime)
         assert created_at_type.timezone is True
         assert updated_at_type.timezone is True
+
+
+def test_task_tags_use_composite_primary_key_without_timestamps() -> None:
+    task_tags_table = Base.metadata.tables["task_tags"]
+
+    assert [column.name for column in task_tags_table.primary_key.columns] == [
+        "task_id",
+        "tag_id",
+    ]
+    assert "created_at" not in task_tags_table.columns
+    assert "updated_at" not in task_tags_table.columns
 
 
 def test_user_identity_constraints_are_database_enforced() -> None:
@@ -218,9 +239,93 @@ def test_relationships_prevent_implicit_async_lazy_loading() -> None:
     assert User.tasks.property.lazy == "raise"
     assert User.auth_sessions.property.lazy == "raise"
     assert User.password_reset_tokens.property.lazy == "raise"
+    assert User.tags.property.lazy == "raise"
     assert Task.owner.property.lazy == "raise"
+    assert Task.subtasks.property.lazy == "raise"
+    assert Task.tags.property.lazy == "raise"
+    assert Subtask.task.property.lazy == "raise"
+    assert Tag.owner.property.lazy == "raise"
+    assert Tag.tasks.property.lazy == "raise"
     assert AuthSession.user.property.lazy == "raise"
     assert PasswordResetToken.user.property.lazy == "raise"
+
+
+def test_subtask_checklist_columns_are_database_enforced() -> None:
+    subtask_table = cast(Table, Subtask.__table__)
+    task_fk = next(iter(subtask_table.c.task_id.foreign_keys))
+    check_names = {
+        constraint.name
+        for constraint in subtask_table.constraints
+        if isinstance(constraint, CheckConstraint)
+    }
+    title_type = subtask_table.c.title.type
+    position_default = subtask_table.c.position.server_default
+    is_done_default = subtask_table.c.is_done.server_default
+
+    assert task_fk.target_fullname == "tasks.id"
+    assert task_fk.ondelete == "CASCADE"
+    assert isinstance(title_type, String)
+    assert title_type.length == 200
+    assert subtask_table.c.position.nullable is False
+    assert isinstance(position_default, DefaultClause)
+    assert str(position_default.arg) == "0"
+    assert subtask_table.c.is_done.nullable is False
+    assert isinstance(is_done_default, DefaultClause)
+    assert str(is_done_default.arg) == "false"
+    assert {"ck_subtasks_title_length", "ck_subtasks_trimmed_title"} <= check_names
+    position_index = next(
+        index for index in subtask_table.indexes if index.name == "ix_subtasks_task_id_position"
+    )
+    assert tuple(position_index.columns.keys()) == ("task_id", "position")
+
+
+def test_tag_identity_and_color_are_database_enforced() -> None:
+    tag_table = cast(Table, Tag.__table__)
+    owner_fk = next(iter(tag_table.c.owner_id.foreign_keys))
+    check_names = {
+        constraint.name
+        for constraint in tag_table.constraints
+        if isinstance(constraint, CheckConstraint)
+    }
+    name_type = tag_table.c.name.type
+    color_type = tag_table.c.color.type
+    color_default = tag_table.c.color.server_default
+
+    assert owner_fk.target_fullname == "users.id"
+    assert owner_fk.ondelete == "CASCADE"
+    assert isinstance(name_type, String)
+    assert name_type.length == 50
+    assert isinstance(color_type, String)
+    assert color_type.length == 7
+    assert isinstance(color_default, DefaultClause)
+    assert str(color_default.arg) == "'#64748b'"
+    assert {
+        "ck_tags_name_length",
+        "ck_tags_trimmed_name",
+        "ck_tags_lowercase_hex_color",
+    } <= check_names
+    assert any(
+        isinstance(constraint, UniqueConstraint)
+        and tuple(constraint.columns.keys()) == ("owner_id", "name")
+        for constraint in tag_table.constraints
+    )
+
+
+def test_task_tags_association_cascades_both_sides() -> None:
+    foreign_keys = {
+        tuple(constraint.columns.keys()): constraint
+        for constraint in task_tags.constraints
+        if isinstance(constraint, ForeignKeyConstraint)
+    }
+    task_fk = foreign_keys[("task_id",)]
+    tag_fk = foreign_keys[("tag_id",)]
+
+    assert task_fk.referred_table is Task.__table__
+    assert task_fk.ondelete == "CASCADE"
+    assert tag_fk.referred_table is Tag.__table__
+    assert tag_fk.ondelete == "CASCADE"
+    index = next(index for index in task_tags.indexes if index.name == "ix_task_tags_tag_id")
+    assert tuple(index.columns.keys()) == ("tag_id",)
 
 
 def test_metadata_names_every_constraint_and_index() -> None:

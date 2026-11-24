@@ -25,6 +25,8 @@ from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 from app.models.enums import TaskPriority, TaskRecurrence, TaskStatus, enum_values
 
 if TYPE_CHECKING:
+    from app.models.subtask import Subtask
+    from app.models.tag import Tag
     from app.models.user import User
 
 
@@ -117,6 +119,18 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     owner: Mapped[User] = relationship(back_populates="tasks", lazy="raise")
+    subtasks: Mapped[list[Subtask]] = relationship(
+        back_populates="task",
+        cascade="all, delete-orphan",
+        order_by="Subtask.position",
+        passive_deletes=True,
+        lazy="raise",
+    )
+    tags: Mapped[list[Tag]] = relationship(
+        secondary="task_tags",
+        back_populates="tasks",
+        lazy="raise",
+    )
 
     __mapper_args__ = {  # noqa: RUF012
         "eager_defaults": True,
