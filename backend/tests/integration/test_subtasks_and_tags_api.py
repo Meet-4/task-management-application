@@ -333,9 +333,8 @@ def test_subtasks_and_task_tags_are_isolated_per_owner(
         email="subtag-other@example.com",
         display_name="Subtag Other",
     )
-    other_task, other_etag = _create_task(
-        subtag_client, other_token, title="Other owner task"
-    )
+    other_task, _ = _create_task(subtag_client, other_token, title="Other owner task")
+    victim_etag = _task_etag(task["id"], 2)
 
     assert (
         subtag_client.get(
@@ -346,7 +345,7 @@ def test_subtasks_and_task_tags_are_isolated_per_owner(
     assert (
         subtag_client.post(
             f"{TASKS_PATH}/{task['id']}/subtasks",
-            headers=_headers(other_token, if_match=other_etag),
+            headers=_headers(other_token, if_match=victim_etag),
             json={"title": "Hijack"},
         ).status_code
         == 404
@@ -354,7 +353,7 @@ def test_subtasks_and_task_tags_are_isolated_per_owner(
     assert (
         subtag_client.patch(
             f"{TASKS_PATH}/{task['id']}/subtasks/{subtask['id']}",
-            headers=_headers(other_token, if_match=other_etag),
+            headers=_headers(other_token, if_match=victim_etag),
             json={"is_done": True},
         ).status_code
         == 404
@@ -362,7 +361,7 @@ def test_subtasks_and_task_tags_are_isolated_per_owner(
     assert (
         subtag_client.delete(
             f"{TASKS_PATH}/{task['id']}/subtasks/{subtask['id']}",
-            headers=_headers(other_token, if_match=other_etag),
+            headers=_headers(other_token, if_match=victim_etag),
         ).status_code
         == 404
     )
