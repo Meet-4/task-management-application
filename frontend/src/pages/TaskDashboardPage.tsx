@@ -22,6 +22,7 @@ import { ShortcutsHelpDialog } from '../components/ShortcutsHelpDialog';
 import { DeleteTaskDialog } from '../components/tasks/DeleteTaskDialog';
 import { TaskBoard } from '../components/tasks/TaskBoard';
 import { TaskCard } from '../components/tasks/TaskCard';
+import { TaskExtras } from '../components/tasks/TaskExtras';
 import { TaskFormDialog, type TaskSaveOutcome } from '../components/tasks/TaskFormDialog';
 import { TaskListSkeleton } from '../components/tasks/TaskListSkeleton';
 import { TaskPagination } from '../components/tasks/TaskPagination';
@@ -571,6 +572,13 @@ export function TaskDashboardPage() {
                   <li key={task.id}>
                     <TaskCard
                       busy={busyTaskIds.has(task.id)}
+                      extras={
+                        <TaskExtras
+                          onRequestRefreshed={taskList.replaceTask}
+                          request={request}
+                          task={task}
+                        />
+                      }
                       highlighted={shortcuts.highlightedIndex === index}
                       onDelete={setDeleteTarget}
                       onEdit={setEditorTask}

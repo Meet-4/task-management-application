@@ -11,6 +11,7 @@ from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 if TYPE_CHECKING:
     from app.models.auth_session import AuthSession
     from app.models.password_reset_token import PasswordResetToken
+    from app.models.tag import Tag
     from app.models.task import Task
 
 
@@ -75,6 +76,12 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     password_reset_tokens: Mapped[list[PasswordResetToken]] = relationship(
         back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy="raise",
+    )
+    tags: Mapped[list[Tag]] = relationship(
+        back_populates="owner",
         cascade="all, delete-orphan",
         passive_deletes=True,
         lazy="raise",

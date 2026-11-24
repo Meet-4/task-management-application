@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import type { Task } from '../../api/tasks';
 import {
   formatDueDate,
@@ -15,6 +17,7 @@ interface TaskCardProps {
   onEdit: (task: Task) => void;
   onToggle: (task: Task) => void;
   task: Task;
+  extras?: ReactNode;
 }
 
 const statusStyle: Record<Task['status'], string> = {
@@ -31,6 +34,7 @@ const priorityStyle: Record<Task['priority'], string> = {
 
 export function TaskCard({
   busy,
+  extras,
   highlighted = false,
   onDelete,
   onEdit,
@@ -180,6 +184,8 @@ export function TaskCard({
             ) : null}
             {busy ? <span className="sr-only">Updating task…</span> : null}
           </div>
+
+          {extras}
         </div>
       </div>
     </article>
