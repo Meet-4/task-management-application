@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { ApiError, errorMessage } from '../api/http';
+import { listTags, type Tag } from '../api/tags';
 import {
   createTask,
   deleteTask,
@@ -59,10 +60,28 @@ export function TaskDashboardPage() {
   const [busyTaskIds, setBusyTaskIds] = useState<Set<string>>(() => new Set());
   const [helpOpen, setHelpOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [tags, setTags] = useState<Tag[]>([]);
 
   const taskList = useTaskList(request, {
     pageSize: view === 'board' ? BOARD_PAGE_SIZE : LIST_PAGE_SIZE,
   });
+
+  useEffect(() => {
+    let cancelled = false;
+    listTags(request)
+      .then((tagList) => {
+        if (!cancelled) {
+          setTags(tagList.items);
+        }
+      })
+      .catch(() => {
+        // Without the tag list the filter select simply keeps its
+        // "All tags" default; task results are unaffected.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [request]);
   const moveTaskStatus = useTaskStatusMove({
     reload: taskList.reload,
     removeTask: taskList.removeTask,
@@ -355,6 +374,21 @@ export function TaskDashboardPage() {
             </span>
             <Link
               className="inline-flex size-10 items-center justify-center gap-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 sm:w-auto sm:px-4"
+              to="/calendar"
+            >
+              <svg aria-hidden="true" className="size-5" viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M5 5.5h14v14H5v-14Zm3.5-3v3m7-3v3M5 10h14"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="1.8"
+                />
+              </svg>
+              <span className="sr-only sm:not-sr-only">Calendar</span>
+            </Link>
+            <Link
+              className="inline-flex size-10 items-center justify-center gap-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 sm:w-auto sm:px-4"
               to="/stats"
             >
               <svg aria-hidden="true" className="size-5" viewBox="0 0 24 24" fill="none">
@@ -475,6 +509,7 @@ export function TaskDashboardPage() {
           onClear={taskList.clearFilters}
           refreshing={taskList.refreshing}
           searchInputRef={searchInputRef}
+          tags={tags}
           view={view}
           onViewChange={changeView}
         />

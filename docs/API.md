@@ -229,6 +229,7 @@ by UTC calendar day using the `updated_at` of tasks currently marked `done`:
 | `priority` | `low`, `medium`, or `high` |
 | `due_from` / `due_to` | Inclusive timezone-aware ISO 8601 bounds |
 | `search` | Case-insensitive literal search of title and description, 1-100 characters |
+| `tag_id` | UUID of one of the authenticated user's tags; only tasks carrying that tag are returned. Unknown or foreign ids return an empty list. |
 | `page` | Positive page number; default `1` |
 | `page_size` | `1`-`100`; default `20` |
 | `sort_by` | `created_at`, `updated_at`, `due_at`, or `title`; default `updated_at` |

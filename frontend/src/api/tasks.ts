@@ -55,6 +55,7 @@ export interface TaskQuery {
   dueFrom?: string;
   dueTo?: string;
   search?: string;
+  tagId?: string;
   page?: number;
   pageSize?: number;
   sortBy?: TaskSortBy;
@@ -227,6 +228,7 @@ export function taskQueryString(query: TaskQuery): string {
   if (query.dueTo) parameters.set('due_to', query.dueTo);
   const search = query.search?.trim();
   if (search) parameters.set('search', search);
+  if (query.tagId) parameters.set('tag_id', query.tagId);
   if (query.page !== undefined) parameters.set('page', String(query.page));
   if (query.pageSize !== undefined) parameters.set('page_size', String(query.pageSize));
   if (query.sortBy) parameters.set('sort_by', query.sortBy);
