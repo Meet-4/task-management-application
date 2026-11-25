@@ -89,6 +89,30 @@ conflict resolution. Keep the frontend and API hostnames consistent during local
 (`127.0.0.1` by default), because host-only refresh cookies intentionally do not move between
 `localhost` and `127.0.0.1`.
 
+## Install as an app (PWA)
+
+The frontend ships a web app manifest and a hand-written service worker, so TaskFlow installs
+like a native app on desktop and mobile:
+
+- **Install** — open the deployed app in Chrome, Edge, or Safari and choose _Install_ /
+  _Add to Home Screen_ from the browser menu. The app then launches in its own window
+  (standalone display) with the TaskFlow mark as its icon.
+- **Offline shell** — the service worker precaches the app shell (`index.html`,
+  `offline.html`, the manifest, and the icons) and keeps hashed build assets in a
+  self-maintained cache using stale-while-revalidate. Open the installed app without a
+  connection and the shell still loads; navigations that fail while the browser reports it
+  is offline fall back to a small offline page.
+- **API calls are never cached.** Task data always comes straight from the API, so no task
+  content or credentials are stored by the service worker.
+- **Offline banner** — when the browser goes offline, a fixed banner announces it politely
+  (`aria-live`). When connectivity returns, the banner shows a reconnecting state, refetches
+  the current task list, and dismisses itself once the reload settles.
+- **Updates** — each deploy bumps the service worker cache version; the previous cache is
+  deleted when the new worker activates.
+
+The service worker only registers in production builds (`import.meta.env.PROD`), so the dev
+server and the Playwright e2e stack never load it.
+
 ## Database schema and migrations
 
 PostgreSQL stores users, their tasks, and revocable refresh-token sessions. A user owns
