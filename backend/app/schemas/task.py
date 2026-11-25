@@ -43,6 +43,15 @@ def _strip_optional_description(value: object) -> object:
     return value
 
 
+def _strip_optional_email(value: object) -> object:
+    """Trim assignment emails and map blank input to "no assignee" (None)."""
+
+    if isinstance(value, str):
+        stripped = value.strip()
+        return stripped or None
+    return value
+
+
 def _aware_utc(value: datetime | None) -> datetime | None:
     if value is None:
         return None
@@ -61,10 +70,12 @@ class TaskCreate(BaseModel):
     recurrence: TaskRecurrence = TaskRecurrence.NONE
     due_at: datetime | None = None
     remind_me: bool = False
+    assignee_email: str | None = Field(default=None, max_length=320)
 
     _trim_title = field_validator("title", mode="before")(_strip_required_text)
     _trim_description = field_validator("description", mode="before")(_strip_optional_description)
     _validate_due_at = field_validator("due_at")(_aware_utc)
+    _trim_assignee_email = field_validator("assignee_email", mode="before")(_strip_optional_email)
 
 
 class TaskUpdate(BaseModel):
@@ -77,10 +88,12 @@ class TaskUpdate(BaseModel):
     recurrence: TaskRecurrence | None = None
     due_at: datetime | None = None
     remind_me: bool | None = None
+    assignee_email: str | None = Field(default=None, max_length=320)
 
     _trim_title = field_validator("title", mode="before")(_strip_required_text)
     _trim_description = field_validator("description", mode="before")(_strip_optional_description)
     _validate_due_at = field_validator("due_at")(_aware_utc)
+    _trim_assignee_email = field_validator("assignee_email", mode="before")(_strip_optional_email)
 
     @model_validator(mode="after")
     def validate_partial_update(self) -> Self:
@@ -121,6 +134,8 @@ class TaskResponse(BaseModel):
 
     id: UUID
     owner_id: UUID
+    assignee_id: UUID | None = None
+    assignee_email: str | None = None
     title: str
     description: str | None
     status: TaskStatus

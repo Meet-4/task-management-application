@@ -40,6 +40,16 @@ class Mailer(Protocol):
     ) -> None:
         """Deliver one user's tasks-due-today summary."""
 
+    async def send_task_assignment(
+        self,
+        *,
+        recipient: str,
+        owner_display_name: str,
+        task_id: str,
+        task_title: str,
+    ) -> None:
+        """Deliver the notification sent when a task is assigned to a user."""
+
 
 @dataclass(frozen=True, slots=True)
 class DueTodayDigestTask:
@@ -75,6 +85,28 @@ def build_due_today_digest(
     return subject, "\n".join(lines)
 
 
+def build_task_assignment_notification(
+    *,
+    owner_display_name: str,
+    task_title: str,
+) -> tuple[str, str]:
+    """Return the subject and plain-text body for one assignment notice."""
+
+    subject = "TaskFlow: a task was shared with you"
+    body = "\n".join(
+        (
+            f"Hi,",
+            "",
+            f"{owner_display_name} shared a task with you:",
+            "",
+            f"- {task_title}",
+            "",
+            "Open TaskFlow to view the shared task and update its status.",
+        )
+    )
+    return subject, body
+
+
 class BackgroundMailer:
     """Deliver after the response so SMTP latency cannot reveal account existence."""
 
@@ -106,6 +138,30 @@ class BackgroundMailer:
         await self._mailer.send_due_today_digest(
             recipient=recipient, display_name=display_name, tasks=tasks
         )
+
+    async def send_task_assignment(
+        self, *, recipient: str, owner_display_name: str, task_id: str, task_title: str
+    ) -> None:
+        self._tasks.add_task(
+            self._deliver_assignment,
+            recipient=recipient,
+            owner_display_name=owner_display_name,
+            task_id=task_id,
+            task_title=task_title,
+        )
+
+    async def _deliver_assignment(
+        self, *, recipient: str, owner_display_name: str, task_id: str, task_title: str
+    ) -> None:
+        try:
+            await self._mailer.send_task_assignment(
+                recipient=recipient,
+                owner_display_name=owner_display_name,
+                task_id=task_id,
+                task_title=task_title,
+            )
+        except Exception:
+            logger.warning("Task assignment email delivery failed")
 
 
 class SmtpMailer:
@@ -153,6 +209,33 @@ class SmtpMailer:
             raise EmailDeliveryError("SMTP is not configured")
 
         subject, content = build_due_today_digest(display_name=display_name, tasks=tasks)
+        message = EmailMessage()
+        message["Subject"] = subject
+        message["From"] = str(settings.smtp_from_email)
+        message["To"] = recipient
+        message.set_content(content)
+
+        try:
+            await to_thread.run_sync(self._send_message, message)
+        except (OSError, smtplib.SMTPException) as exc:
+            raise EmailDeliveryError("SMTP delivery failed") from exc
+
+    async def send_task_assignment(
+        self,
+        *,
+        recipient: str,
+        owner_display_name: str,
+        task_id: str,
+        task_title: str,
+    ) -> None:
+        settings = self._settings
+        if settings.smtp_host is None or settings.smtp_from_email is None:
+            raise EmailDeliveryError("SMTP is not configured")
+
+        subject, content = build_task_assignment_notification(
+            owner_display_name=owner_display_name,
+            task_title=task_title,
+        )
         message = EmailMessage()
         message["Subject"] = subject
         message["From"] = str(settings.smtp_from_email)

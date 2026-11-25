@@ -26,6 +26,37 @@ def _credentials_error() -> HTTPException:
     )
 
 
+async def resolve_access_token_user(
+    session: AsyncSession,
+    settings: Settings,
+    token: str,
+) -> User:
+    """Resolve a raw access token to a user with a live, non-revoked session.
+
+    Shared by the bearer header dependency and the WebSocket query-parameter
+    authentication so both reject the same token states. Activity is left to
+    the caller because HTTP and socket flows report it differently.
+    """
+
+    claims = decode_access_token(token, settings)
+
+    active_session_id = await session.scalar(
+        select(AuthSession.id).where(
+            AuthSession.id == claims.session_id,
+            AuthSession.user_id == claims.user_id,
+            AuthSession.revoked_at.is_(None),
+            AuthSession.expires_at > datetime.now(UTC),
+        )
+    )
+    if active_session_id is None:
+        raise InvalidAccessTokenError("session is revoked or expired")
+
+    user = await session.get(User, claims.user_id)
+    if user is None:
+        raise InvalidAccessTokenError("user is gone")
+    return user
+
+
 async def get_current_user(
     request: Request,
     session: Annotated[AsyncSession, Depends(get_db_session)],
@@ -39,26 +70,11 @@ async def get_current_user(
     if credentials is None or credentials.scheme.casefold() != "bearer":
         raise _credentials_error()
 
+    settings = cast(Settings, request.app.state.settings)
     try:
-        settings = cast(Settings, request.app.state.settings)
-        claims = decode_access_token(credentials.credentials, settings)
+        user = await resolve_access_token_user(session, settings, credentials.credentials)
     except InvalidAccessTokenError as exc:
         raise _credentials_error() from exc
-
-    active_session_id = await session.scalar(
-        select(AuthSession.id).where(
-            AuthSession.id == claims.session_id,
-            AuthSession.user_id == claims.user_id,
-            AuthSession.revoked_at.is_(None),
-            AuthSession.expires_at > datetime.now(UTC),
-        )
-    )
-    if active_session_id is None:
-        raise _credentials_error()
-
-    user = await session.get(User, claims.user_id)
-    if user is None:
-        raise _credentials_error()
     if not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
