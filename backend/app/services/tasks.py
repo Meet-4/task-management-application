@@ -143,12 +143,12 @@ def _task_filters(
         filters.append(Task.due_at <= query.due_to)
     if query.tag_id is not None:
         # Semi-join through task_tags so pagination counts stay distinct. The
-        # join on tags keeps the filter owner-scoped: an unknown or foreign tag
-        # id matches no owned tag row, yielding an empty result, not an error.
+        # join on tags keeps the filter owner-scoped: a task matches only tags
+        # owned by whoever owns the task, so foreign tag ids match nothing.
         tagged_task_ids = (
             select(task_tags.c.task_id)
             .join(Tag, Tag.id == task_tags.c.tag_id)
-            .where(task_tags.c.tag_id == query.tag_id, Tag.owner_id == owner_id)
+            .where(task_tags.c.tag_id == query.tag_id, Tag.owner_id == Task.owner_id)
         )
         filters.append(Task.id.in_(tagged_task_ids))
     if query.search is not None:
