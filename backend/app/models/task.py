@@ -51,6 +51,12 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             postgresql_where=text("due_at IS NOT NULL"),
         ),
         Index("ix_tasks_owner_updated_at", "owner_id", "updated_at"),
+        Index(
+            "ix_tasks_assignee_updated_at",
+            "assignee_id",
+            "updated_at",
+            postgresql_where=text("assignee_id IS NOT NULL"),
+        ),
         Index("ix_tasks_search_vector", "search_vector", postgresql_using="gin"),
     )
 
@@ -58,6 +64,11 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Uuid(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
+    )
+    assignee_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
     )
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -118,7 +129,16 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
 
-    owner: Mapped[User] = relationship(back_populates="tasks", lazy="raise")
+    owner: Mapped[User] = relationship(
+        back_populates="tasks",
+        foreign_keys="Task.owner_id",
+        lazy="raise",
+    )
+    assignee: Mapped[User | None] = relationship(
+        back_populates="assigned_tasks",
+        foreign_keys="Task.assignee_id",
+        lazy="raise",
+    )
     subtasks: Mapped[list[Subtask]] = relationship(
         back_populates="task",
         cascade="all, delete-orphan",
