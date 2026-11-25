@@ -14,6 +14,7 @@ import {
   updateTask,
 } from '../api/tasks';
 import { useAuth } from '../auth/AuthContext';
+import { env } from '../config/env';
 import { Brand } from '../components/Brand';
 import { CommandPalette } from '../components/CommandPalette';
 import { InlineAlert } from '../components/InlineAlert';
@@ -29,6 +30,7 @@ import { TaskPagination } from '../components/tasks/TaskPagination';
 import { TaskToolbar } from '../components/tasks/TaskToolbar';
 import { formatShortDate, statusLabel } from '../tasks/taskUtils';
 import { useDashboardShortcuts } from '../tasks/useDashboardShortcuts';
+import { useTaskChannel } from '../tasks/useTaskChannel';
 import { useTaskList, BOARD_PAGE_SIZE, LIST_PAGE_SIZE } from '../tasks/useTaskList';
 import { useTaskStatusMove } from '../tasks/useTaskStatusMove';
 import { useTaskViewPreference } from '../tasks/taskView';
@@ -44,7 +46,7 @@ const initials = (displayName: string): string =>
 const NOTICE_TIMEOUT_MS = 8_000;
 
 export function TaskDashboardPage() {
-  const { logout, request, user } = useAuth();
+  const { getAccessToken, logout, request, user } = useAuth();
   const { view, setView } = useTaskViewPreference();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [signingOut, setSigningOut] = useState(false);
@@ -67,6 +69,19 @@ export function TaskDashboardPage() {
     removeTask: taskList.removeTask,
     replaceTask: taskList.replaceTask,
     request,
+  });
+
+  const liveChannel = useTaskChannel(getAccessToken, env.apiBaseUrl, {
+    onEvent: (event) => {
+      if (event.type === 'task.deleted') {
+        taskList.removeTask(event.task.id);
+        setAnnouncement(`${event.task.title} was deleted.`);
+        return;
+      }
+      taskList.replaceTask(event.task);
+      setAnnouncement(`${event.task.title} changed.`);
+    },
+    taskId: editorTask ? editorTask.id : null,
   });
 
   const shortcuts = useDashboardShortcuts({
@@ -352,6 +367,22 @@ export function TaskDashboardPage() {
               {initials(user.displayName)}
             </span>
             <Link
+              aria-label="Shared with you"
+              className="inline-flex size-10 items-center justify-center gap-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 sm:w-auto sm:px-4"
+              to="/shared"
+            >
+              <svg aria-hidden="true" className="size-5" viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M16.5 8.5a2.5 2.5 0 1 0-5 0 2.5 2.5 0 0 0 5 0Zm-9.7 8.4c.9-2 2.7-3.4 5.2-3.4 2.5 0 4.3 1.4 5.2 3.4M3.5 8.5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0Zm0 8.4c.5-1.1 1.3-2 2.3-2.6"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="1.8"
+                />
+              </svg>
+              <span className="sr-only sm:not-sr-only">Shared with you</span>
+            </Link>
+            <Link
               className="inline-flex size-10 items-center justify-center gap-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 sm:w-auto sm:px-4"
               to="/stats"
             >
@@ -401,6 +432,11 @@ export function TaskDashboardPage() {
         {recurrenceNotice !== null ? (
           <div className="mb-6">
             <InlineNotice message={recurrenceNotice} tone="success" />
+          </div>
+        ) : null}
+        {liveChannel.reconnecting ? (
+          <div className="mb-6">
+            <InlineNotice message="Live updates were interrupted. Reconnecting…" />
           </div>
         ) : null}
 

@@ -7,12 +7,14 @@ import { ApiError } from '../api/http';
 import { TaskDashboardPage } from './TaskDashboardPage';
 
 const authMocks = vi.hoisted(() => ({
+  getAccessToken: vi.fn<() => Promise<string | null>>(),
   logout: vi.fn<() => Promise<void>>(),
   request: vi.fn<(path: string, init?: RequestInit) => Promise<unknown>>(),
 }));
 
 vi.mock('../auth/AuthContext', () => ({
   useAuth: () => ({
+    getAccessToken: authMocks.getAccessToken,
     logout: authMocks.logout,
     request: authMocks.request,
     user: {
@@ -24,6 +26,8 @@ vi.mock('../auth/AuthContext', () => ({
 }));
 
 const task = (overrides: Record<string, unknown> = {}) => ({
+  assignee_email: null,
+  assignee_id: null,
   created_at: '2026-11-18T09:00:00Z',
   deleted_at: null,
   description: 'Confirm all dashboard interactions',
@@ -66,6 +70,7 @@ function matchingCalls(path: string, method?: string) {
 
 describe('TaskDashboardPage', () => {
   beforeEach(() => {
+    authMocks.getAccessToken.mockReset().mockResolvedValue('test-access-token');
     authMocks.logout.mockReset().mockResolvedValue(undefined);
     authMocks.request.mockReset();
   });

@@ -8,6 +8,7 @@ import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { SecuritySettingsPage } from './pages/SecuritySettingsPage';
+import { SharedTasksPage } from './pages/SharedTasksPage';
 import { TaskDashboardPage } from './pages/TaskDashboardPage';
 import { TaskStatsPage } from './pages/TaskStatsPage';
 
@@ -107,6 +108,14 @@ export function App() {
           element={
             <Protected>
               <TaskDashboardPage />
+            </Protected>
+          }
+        />
+        <Route
+          path="/shared"
+          element={
+            <Protected>
+              <SharedTasksPage />
             </Protected>
           }
         />

@@ -13,9 +13,11 @@ interface TaskCardProps {
   busy: boolean;
   /** Marks the row the keyboard highlight (j/k) currently sits on. */
   highlighted?: boolean;
-  onDelete: (task: Task) => void;
-  onEdit: (task: Task) => void;
+  onDelete?: (task: Task) => void;
+  onEdit?: (task: Task) => void;
   onToggle: (task: Task) => void;
+  /** Hide the owner-only edit/delete buttons for shared (read-only) tasks. */
+  showActions?: boolean;
   task: Task;
   extras?: ReactNode;
 }
@@ -39,6 +41,7 @@ export function TaskCard({
   onDelete,
   onEdit,
   onToggle,
+  showActions = true,
   task,
 }: TaskCardProps) {
   const completed = task.status === 'done';
@@ -96,6 +99,7 @@ export function TaskCard({
             </div>
 
             <div className="flex shrink-0 items-center gap-1 sm:opacity-70 sm:transition sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+              {showActions && onEdit ? (
               <button
                 aria-label={`Edit ${task.title}`}
                 className="grid min-h-11 min-w-11 place-items-center rounded-xl text-slate-500 transition hover:bg-indigo-50 hover:text-indigo-700 focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:cursor-wait"
@@ -113,6 +117,8 @@ export function TaskCard({
                   />
                 </svg>
               </button>
+              ) : null}
+              {showActions && onDelete ? (
               <button
                 aria-label={`Delete ${task.title}`}
                 className="grid min-h-11 min-w-11 place-items-center rounded-xl text-slate-500 transition hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-2 focus-visible:outline-rose-600 disabled:cursor-wait"
@@ -130,6 +136,7 @@ export function TaskCard({
                   />
                 </svg>
               </button>
+              ) : null}
             </div>
           </div>
 

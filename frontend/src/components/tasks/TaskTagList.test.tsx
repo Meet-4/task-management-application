@@ -10,6 +10,8 @@ const task: Task = {
   deletedAt: null,
   description: null,
   dueAt: null,
+  assigneeEmail: null,
+  assigneeId: null,
   etag: '"task-1-v1"',
   id: 'task-1',
   ownerId: 'user-1',
@@ -33,6 +35,8 @@ const wireTag = (overrides: Record<string, unknown> = {}) => ({
 });
 
 const wireTask = (overrides: Record<string, unknown> = {}) => ({
+  assignee_email: null,
+  assignee_id: null,
   created_at: '2026-11-18T09:00:00Z',
   deleted_at: null,
   description: null,
