@@ -1,5 +1,6 @@
 import type { Ref } from 'react';
 
+import type { Tag } from '../../api/tags';
 import type { SortOrder, TaskPriority, TaskSortBy, TaskStatus } from '../../api/tasks';
 import type { DueFilter } from '../../tasks/taskUtils';
 import type { TaskView } from '../../tasks/taskView';
@@ -12,6 +13,7 @@ interface TaskToolbarProps {
   onClear: () => void;
   refreshing: boolean;
   searchInputRef?: Ref<HTMLInputElement>;
+  tags: Tag[];
   view: TaskView;
   onViewChange: (view: TaskView) => void;
 }
@@ -63,6 +65,7 @@ export function TaskToolbar({
   onClear,
   refreshing,
   searchInputRef,
+  tags,
   view,
   onViewChange,
 }: TaskToolbarProps) {
@@ -142,7 +145,7 @@ export function TaskToolbar({
         </div>
       </div>
 
-      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1.25fr_auto]">
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1.25fr_auto]">
         <div>
           <label
             className="mb-1.5 block text-sm font-bold text-slate-700"
@@ -183,6 +186,28 @@ export function TaskToolbar({
               <option value="overdue">Past due date</option>
               <option value="today">Due today</option>
               <option value="week">Next 7 days</option>
+            </select>
+            <SelectChevron />
+          </div>
+        </div>
+
+        <div>
+          <label className="mb-1.5 block text-sm font-bold text-slate-700" htmlFor="tag-filter">
+            Tag
+          </label>
+          <div className="relative">
+            <select
+              className="min-h-11 w-full appearance-none rounded-xl border border-slate-300 bg-white px-3 py-2 pr-9 text-base text-slate-800 focus:border-indigo-600 focus:outline-none focus:ring-4 focus:ring-indigo-100"
+              id="tag-filter"
+              onChange={(event) => onChange({ tagId: event.target.value })}
+              value={filters.tagId}
+            >
+              <option value="">All tags</option>
+              {tags.map((tag) => (
+                <option key={tag.id} value={tag.id}>
+                  {tag.name}
+                </option>
+              ))}
             </select>
             <SelectChevron />
           </div>

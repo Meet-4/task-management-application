@@ -55,6 +55,7 @@ describe('taskQueryString', () => {
       dueFrom: '2027-01-01T00:00:00+05:30',
       dueTo: '2027-02-01T00:00:00Z',
       search: '  100% review  ',
+      tagId: '0e9d5c3a-8c26-4c8e-9f70-1f7c9eb35b92',
       page: 2,
       pageSize: 50,
       sortBy: 'due_at',
@@ -68,6 +69,7 @@ describe('taskQueryString', () => {
       due_from: '2027-01-01T00:00:00+05:30',
       due_to: '2027-02-01T00:00:00Z',
       search: '100% review',
+      tag_id: '0e9d5c3a-8c26-4c8e-9f70-1f7c9eb35b92',
       page: '2',
       page_size: '50',
       sort_by: 'due_at',
@@ -75,8 +77,8 @@ describe('taskQueryString', () => {
     });
   });
 
-  it('omits undefined values and blank searches', () => {
-    expect(taskQueryString({ search: '   ' })).toBe('');
+  it('omits undefined values, blank searches, and blank tag ids', () => {
+    expect(taskQueryString({ search: '   ', tagId: '' })).toBe('');
   });
 });
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { ApiError, errorMessage } from '../api/http';
+import { listTags, type Tag } from '../api/tags';
 import {
   createTask,
   deleteTask,
@@ -58,10 +59,28 @@ export function TaskDashboardPage() {
   const [busyTaskIds, setBusyTaskIds] = useState<Set<string>>(() => new Set());
   const [helpOpen, setHelpOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [tags, setTags] = useState<Tag[]>([]);
 
   const taskList = useTaskList(request, {
     pageSize: view === 'board' ? BOARD_PAGE_SIZE : LIST_PAGE_SIZE,
   });
+
+  useEffect(() => {
+    let cancelled = false;
+    listTags(request)
+      .then((tagList) => {
+        if (!cancelled) {
+          setTags(tagList.items);
+        }
+      })
+      .catch(() => {
+        // Without the tag list the filter select simply keeps its
+        // "All tags" default; task results are unaffected.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [request]);
   const moveTaskStatus = useTaskStatusMove({
     reload: taskList.reload,
     removeTask: taskList.removeTask,
@@ -473,6 +492,7 @@ export function TaskDashboardPage() {
           onClear={taskList.clearFilters}
           refreshing={taskList.refreshing}
           searchInputRef={searchInputRef}
+          tags={tags}
           view={view}
           onViewChange={changeView}
         />
