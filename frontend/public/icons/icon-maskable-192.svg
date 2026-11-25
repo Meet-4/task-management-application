@@ -1,0 +1,14 @@
+<svg width="192" height="192" viewBox="0 0 192 192" xmlns="http://www.w3.org/2000/svg">
+  <title>TaskFlow</title>
+  <rect width="192" height="192" fill="#4f46e5" />
+  <g transform="translate(96 96) scale(0.72) translate(-96 -96)">
+    <path
+      d="m56 100 25.6 25.6L140 64"
+      stroke="#ffffff"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      stroke-width="16"
+      fill="none"
+    />
+  </g>
+</svg>

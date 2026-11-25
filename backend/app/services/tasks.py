@@ -11,7 +11,8 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
-from app.models import Task, TaskRecurrence, TaskStatus, User
+from app.models import Tag, Task, TaskRecurrence, TaskStatus, User
+from app.models.task_tag import task_tags
 from app.schemas.task import SortOrder, TaskCreate, TaskQuery, TaskSortBy, TaskUpdate
 from app.services import task_events
 
@@ -140,6 +141,16 @@ def _task_filters(
         filters.append(Task.due_at >= query.due_from)
     if query.due_to is not None:
         filters.append(Task.due_at <= query.due_to)
+    if query.tag_id is not None:
+        # Semi-join through task_tags so pagination counts stay distinct. The
+        # join on tags keeps the filter owner-scoped: an unknown or foreign tag
+        # id matches no owned tag row, yielding an empty result, not an error.
+        tagged_task_ids = (
+            select(task_tags.c.task_id)
+            .join(Tag, Tag.id == task_tags.c.tag_id)
+            .where(task_tags.c.tag_id == query.tag_id, Tag.owner_id == owner_id)
+        )
+        filters.append(Task.id.in_(tagged_task_ids))
     if query.search is not None:
         if any(character.isalnum() for character in query.search):
             search_query = func.websearch_to_tsquery("english", query.search)

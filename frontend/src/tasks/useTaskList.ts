@@ -22,6 +22,7 @@ export interface TaskListFilters {
   sortBy: TaskSortBy;
   sortOrder: SortOrder;
   status: 'all' | TaskStatus;
+  tagId: string;
 }
 
 export interface TaskListOptions {
@@ -40,6 +41,7 @@ export const defaultTaskFilters: TaskListFilters = {
   sortBy: 'updated_at',
   sortOrder: 'desc',
   status: 'all',
+  tagId: '',
 };
 
 function useDebouncedValue(value: string, delay: number): string {
@@ -76,6 +78,7 @@ export function useTaskList(request: AuthenticatedRequest, options: TaskListOpti
       sortBy: filters.sortBy,
       sortOrder: filters.sortOrder,
       ...(filters.status === 'all' ? {} : { status: filters.status }),
+      ...(filters.tagId ? { tagId: filters.tagId } : {}),
     }),
     [
       debouncedSearch,
@@ -84,6 +87,7 @@ export function useTaskList(request: AuthenticatedRequest, options: TaskListOpti
       filters.sortBy,
       filters.sortOrder,
       filters.status,
+      filters.tagId,
       pageSize,
     ],
   );
@@ -177,6 +181,7 @@ export function useTaskList(request: AuthenticatedRequest, options: TaskListOpti
     filters.status !== 'all' ||
     filters.priority !== 'all' ||
     filters.due !== 'any' ||
+    filters.tagId !== '' ||
     filters.sortBy !== defaultTaskFilters.sortBy ||
     filters.sortOrder !== defaultTaskFilters.sortOrder;
 

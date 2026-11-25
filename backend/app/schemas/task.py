@@ -114,6 +114,7 @@ class TaskQuery(BaseModel):
     due_from: datetime | None = None
     due_to: datetime | None = None
     search: str | None = Field(default=None, min_length=1, max_length=100)
+    tag_id: UUID | None = None
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=20, ge=1, le=100)
     sort_by: TaskSortBy = TaskSortBy.UPDATED_AT

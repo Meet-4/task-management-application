@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { ApiError, errorMessage } from '../api/http';
+import { listTags, type Tag } from '../api/tags';
 import {
   createTask,
   deleteTask,
@@ -19,6 +20,7 @@ import { Brand } from '../components/Brand';
 import { CommandPalette } from '../components/CommandPalette';
 import { InlineAlert } from '../components/InlineAlert';
 import { InlineNotice } from '../components/InlineNotice';
+import { OnlineStatusBanner } from '../components/OnlineStatusBanner';
 import { ShortcutsHelpDialog } from '../components/ShortcutsHelpDialog';
 import { DeleteTaskDialog } from '../components/tasks/DeleteTaskDialog';
 import { TaskBoard } from '../components/tasks/TaskBoard';
@@ -60,10 +62,28 @@ export function TaskDashboardPage() {
   const [busyTaskIds, setBusyTaskIds] = useState<Set<string>>(() => new Set());
   const [helpOpen, setHelpOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [tags, setTags] = useState<Tag[]>([]);
 
   const taskList = useTaskList(request, {
     pageSize: view === 'board' ? BOARD_PAGE_SIZE : LIST_PAGE_SIZE,
   });
+
+  useEffect(() => {
+    let cancelled = false;
+    listTags(request)
+      .then((tagList) => {
+        if (!cancelled) {
+          setTags(tagList.items);
+        }
+      })
+      .catch(() => {
+        // Without the tag list the filter select simply keeps its
+        // "All tags" default; task results are unaffected.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [request]);
   const moveTaskStatus = useTaskStatusMove({
     reload: taskList.reload,
     removeTask: taskList.removeTask,
@@ -355,6 +375,7 @@ export function TaskDashboardPage() {
       <p className="sr-only" aria-live="polite" aria-atomic="true">
         {announcement}
       </p>
+      <OnlineStatusBanner onReconnect={taskList.reload} />
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
           <Brand />
@@ -381,6 +402,21 @@ export function TaskDashboardPage() {
                 />
               </svg>
               <span className="sr-only sm:not-sr-only">Shared with you</span>
+            </Link>
+            <Link
+              className="inline-flex size-10 items-center justify-center gap-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 sm:w-auto sm:px-4"
+              to="/calendar"
+            >
+              <svg aria-hidden="true" className="size-5" viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M5 5.5h14v14H5v-14Zm3.5-3v3m7-3v3M5 10h14"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="1.8"
+                />
+              </svg>
+              <span className="sr-only sm:not-sr-only">Calendar</span>
             </Link>
             <Link
               className="inline-flex size-10 items-center justify-center gap-2 rounded-xl border border-slate-300 text-sm font-bold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-600 sm:w-auto sm:px-4"
@@ -509,6 +545,7 @@ export function TaskDashboardPage() {
           onClear={taskList.clearFilters}
           refreshing={taskList.refreshing}
           searchInputRef={searchInputRef}
+          tags={tags}
           view={view}
           onViewChange={changeView}
         />

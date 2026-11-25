@@ -124,6 +124,60 @@ describe('TaskDashboardPage', () => {
     );
   });
 
+  it('passes a selected tag into the list query and clears it with the filters', async () => {
+    const user = userEvent.setup();
+    authMocks.request.mockImplementation(async (path) => {
+      if (path === '/tags') {
+        return {
+          items: [
+            {
+              color: '#dc2626',
+              created_at: '2026-11-19T08:00:00Z',
+              id: 'tag-urgent',
+              name: 'Urgent',
+              owner_id: 'user-1',
+              updated_at: '2026-11-19T08:00:00Z',
+            },
+          ],
+        };
+      }
+      if (path.startsWith('/tasks?')) {
+        return taskList([task()]);
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    });
+
+    renderDashboard();
+    await screen.findByRole('heading', { name: 'Ship dashboard' });
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Tag' }), 'tag-urgent');
+
+    await waitFor(() =>
+      expect(
+        authMocks.request.mock.calls.some(([path]) => {
+          const [pathname, query = ''] = path.split('?');
+          return pathname === '/tasks' && new URLSearchParams(query).get('tag_id') === 'tag-urgent';
+        }),
+      ).toBe(true),
+    );
+
+    expect((screen.getByRole('combobox', { name: 'Tag' }) as HTMLSelectElement).value).toBe(
+      'tag-urgent',
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+
+    await waitFor(() => {
+      const [, query = ''] = authMocks.request.mock.calls
+        .map(([path]) => path)
+        .filter((path) => path.startsWith('/tasks?'))
+        .pop()
+        ?.split('?') ?? [''];
+      expect(new URLSearchParams(query).get('tag_id')).toBeNull();
+    });
+    expect((screen.getByRole('combobox', { name: 'Tag' }) as HTMLSelectElement).value).toBe('');
+  });
+
   it('creates a normalized task and refreshes the current list', async () => {
     const user = userEvent.setup();
     const created = task({
