@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from app.models import TaskPriority, TaskRecurrence, TaskStatus
 from app.schemas.task import TaskCreate, TaskUpdate
+from app.services import tasks as task_service
 from app.services.email import build_task_assignment_notification
 from app.services.task_events import (
     SUBSCRIBER_QUEUE_LIMIT,
@@ -19,7 +20,6 @@ from app.services.task_events import (
     publish_task_event,
     snapshot_task,
 )
-from app.services import tasks as task_service
 
 
 class FakeSession:

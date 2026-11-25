@@ -92,6 +92,16 @@ class CapturingMailer:
     ) -> None:
         """Unused by auth tests; satisfies the Mailer protocol."""
 
+    async def send_task_assignment(
+        self,
+        *,
+        recipient: str,
+        owner_display_name: str,
+        task_id: str,
+        task_title: str,
+    ) -> None:
+        """Unused by auth tests; satisfies the Mailer protocol."""
+
     async def send_password_reset(
         self,
         *,
@@ -115,6 +125,17 @@ class FailingMailer:
         recipient: str,
         display_name: str,
         tasks: list[DueTodayDigestTask],
+    ) -> None:
+        """Unused by auth tests; satisfies the Mailer protocol."""
+        raise RuntimeError("simulated delivery failure")
+
+    async def send_task_assignment(
+        self,
+        *,
+        recipient: str,
+        owner_display_name: str,
+        task_id: str,
+        task_title: str,
     ) -> None:
         """Unused by auth tests; satisfies the Mailer protocol."""
         raise RuntimeError("simulated delivery failure")

@@ -143,7 +143,9 @@ def isolated_sharing_rows(sharing_database_url: str) -> Iterator[None]:
 
 
 @pytest.fixture
-def sharing_client(sharing_database_url: str) -> Iterator[tuple[TestClient, CapturingSharingMailer]]:
+def sharing_client(
+    sharing_database_url: str,
+) -> Iterator[tuple[TestClient, CapturingSharingMailer]]:
     mailer = CapturingSharingMailer()
     with TestClient(create_app(_test_settings(sharing_database_url), mailer=mailer)) as client:
         yield client, mailer
@@ -303,7 +305,7 @@ def test_owner_clears_the_assignment_with_an_empty_email(
     owner_token, _owner_id = _household(client)["owner"]
     task, _etag = _create_task(client, owner_token)
 
-    assigned, assigned_etag = _assign(
+    assigned, _assigned_etag = _assign(
         client, owner_token, task, assignee_email="share-assignee@example.com"
     )
     assert len(mailer.assignments) == 1
@@ -355,9 +357,11 @@ def test_assignee_reads_the_shared_task_and_shared_listing(
     stranger_token, _stranger_id = users["stranger"]
 
     shared_task, _etag = _create_task(client, owner_token, title="Do this for me")
-    _assigned, _ = _assign(client, owner_token, shared_task, assignee_email="share-assignee@example.com")
+    _assigned, _ = _assign(
+        client, owner_token, shared_task, assignee_email="share-assignee@example.com"
+    )
     unshared_task, _ = _create_task(client, owner_token, title="Only mine")
-    stranger_task, _ = _create_task(client, stranger_token, title="Stranger task")
+    _stranger_task, _ = _create_task(client, stranger_token, title="Stranger task")
 
     # Assignee can GET the shared task with its ETag; strangers cannot.
     visible = client.get(
@@ -370,14 +374,16 @@ def test_assignee_reads_the_shared_task_and_shared_listing(
     assert body["owner_id"] == str(owner_id)
     assert visible.headers["etag"] == str(body["etag"])
 
-    assert (
-        client.get(f"{TASKS_PATH}/{shared_task['id']}", headers=_headers(stranger_token)).status_code
-        == 404
+    stranger_view = client.get(
+        f"{TASKS_PATH}/{shared_task['id']}",
+        headers=_headers(stranger_token),
     )
-    assert (
-        client.get(f"{TASKS_PATH}/{unshared_task['id']}", headers=_headers(assignee_token)).status_code
-        == 404
+    assert stranger_view.status_code == 404
+    unshared_view = client.get(
+        f"{TASKS_PATH}/{unshared_task['id']}",
+        headers=_headers(assignee_token),
     )
+    assert unshared_view.status_code == 404
 
     # The shared listing shows only the tasks assigned to the caller.
     listed = client.get(SHARED_PATH, headers=_headers(assignee_token))
@@ -399,9 +405,10 @@ def test_assignee_reads_the_shared_task_and_shared_listing(
     assert cast(dict[str, object], done_only.json())["total"] == 0
 
     # An uninvolved user sees nothing shared, and the owner sees nothing either.
-    assert cast(dict[str, object], client.get(SHARED_PATH, headers=_headers(stranger_token)).json())[
-        "total"
-    ] == 0
+    stranger_shared = cast(
+        dict[str, object], client.get(SHARED_PATH, headers=_headers(stranger_token)).json()
+    )
+    assert stranger_shared["total"] == 0
     assert cast(dict[str, object], client.get(SHARED_PATH, headers=_headers(owner_token)).json())[
         "total"
     ] == 0
@@ -428,7 +435,9 @@ def test_assignee_updates_only_the_status(
     stranger_token, _ = users["stranger"]
 
     task, _etag = _create_task(client, owner_token)
-    _assigned, assigned_etag = _assign(client, owner_token, task, assignee_email="share-assignee@example.com")
+    _assigned, assigned_etag = _assign(
+        client, owner_token, task, assignee_email="share-assignee@example.com"
+    )
 
     completed = client.patch(
         f"{TASKS_PATH}/{task['id']}",
@@ -483,7 +492,9 @@ def test_owner_only_operations_stay_owner_scoped(
     assignee_token, _ = users["assignee"]
 
     task, _etag = _create_task(client, owner_token)
-    _assigned, assigned_etag = _assign(client, owner_token, task, assignee_email="share-assignee@example.com")
+    _assigned, assigned_etag = _assign(
+        client, owner_token, task, assignee_email="share-assignee@example.com"
+    )
 
     assert (
         client.delete(

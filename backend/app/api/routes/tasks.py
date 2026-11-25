@@ -126,7 +126,7 @@ async def _assignee_email_map(
     rows = (
         await session.execute(select(User.id, User.email).where(User.id.in_(assignee_ids)))
     ).all()
-    return {user_id: email for user_id, email in rows}
+    return dict(rows)
 
 
 def _task_response(task: Task, emails: dict[UUID, str]) -> TaskResponse:

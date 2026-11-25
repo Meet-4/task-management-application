@@ -95,7 +95,7 @@ def build_task_assignment_notification(
     subject = "TaskFlow: a task was shared with you"
     body = "\n".join(
         (
-            f"Hi,",
+            "Hi,",
             "",
             f"{owner_display_name} shared a task with you:",
             "",

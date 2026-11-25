@@ -26,6 +26,7 @@ limitation).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 from typing import Any, cast
@@ -39,7 +40,7 @@ from app.core.config import Settings
 from app.core.security import InvalidAccessTokenError
 from app.models import Task, User
 from app.services import task_events
-from app.services.task_events import TaskSubscription
+from app.services.task_events import TaskEvent, TaskSubscription
 
 logger = logging.getLogger(__name__)
 
@@ -107,10 +108,8 @@ async def task_channel(websocket: WebSocket) -> None:
         pass
     except Exception:  # pragma: no cover - defensive logging
         logger.exception("task channel failed")
-        try:
+        with contextlib.suppress(Exception):  # pragma: no cover - socket may be gone
             await websocket.close()
-        except Exception:  # pragma: no cover
-            pass
     finally:
         task_events.broker.unsubscribe(subscription)
 
@@ -123,7 +122,7 @@ async def _channel_loop(
 ) -> None:
     """Alternate between client control messages and pushed task events."""
 
-    receive_task: asyncio.Task[str | None] = asyncio.create_task(websocket.receive_text())
+    receive_task: asyncio.Task[str] = asyncio.create_task(websocket.receive_text())
     queue_task: asyncio.Task[TaskEvent | None] | None = None
     try:
         while True:
@@ -139,8 +138,6 @@ async def _channel_loop(
             for completed in done:
                 if completed is receive_task:
                     text = completed.result()
-                    if text is None:
-                        return
                     receive_task = asyncio.create_task(websocket.receive_text())
                     should_continue = await _handle_control_message(
                         websocket, session_factory, user, subscription, text
