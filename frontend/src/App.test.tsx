@@ -157,6 +157,7 @@ describe('App', () => {
     vi.mocked(fetch)
       .mockResolvedValueOnce(jsonResponse(authResponse))
       .mockResolvedValueOnce(jsonResponse(emptyTaskListResponse))
+      .mockResolvedValueOnce(jsonResponse({ items: [] }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     renderApp('/app');
 
@@ -166,7 +167,7 @@ describe('App', () => {
     expect(
       await screen.findByRole('heading', { level: 1, name: /sign in to your workspace/i }),
     ).toBeInTheDocument();
-    const [url, init] = vi.mocked(fetch).mock.calls[2] ?? [];
+    const [url, init] = vi.mocked(fetch).mock.calls[3] ?? [];
     expect(url).toBe('http://127.0.0.1:8000/api/v1/auth/logout');
     expect(new Headers(init?.headers).get('X-CSRF-Token')).toBe('logout-proof');
   });
@@ -178,6 +179,7 @@ describe('App', () => {
     vi.mocked(fetch)
       .mockResolvedValueOnce(jsonResponse(authResponse))
       .mockResolvedValueOnce(jsonResponse(emptyTaskListResponse))
+      .mockResolvedValueOnce(jsonResponse({ items: [] }))
       .mockRejectedValueOnce(new TypeError('Failed to fetch'));
     renderApp('/app');
 

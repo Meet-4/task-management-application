@@ -8,6 +8,7 @@ import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { SecuritySettingsPage } from './pages/SecuritySettingsPage';
+import { TaskCalendarPage } from './pages/TaskCalendarPage';
 import { TaskDashboardPage } from './pages/TaskDashboardPage';
 import { TaskStatsPage } from './pages/TaskStatsPage';
 
@@ -107,6 +108,14 @@ export function App() {
           element={
             <Protected>
               <TaskDashboardPage />
+            </Protected>
+          }
+        />
+        <Route
+          path="/calendar"
+          element={
+            <Protected>
+              <TaskCalendarPage />
             </Protected>
           }
         />
