@@ -6,12 +6,15 @@ import {
   hasTaskChanges,
   isDueToday,
   isOverdue,
+  isValidEmail,
   localDateTimeToIso,
   taskToDraft,
   toLocalDateTimeInput,
 } from './taskUtils';
 
 const task: Task = {
+  assigneeEmail: null,
+  assigneeId: null,
   createdAt: '2026-11-19T10:00:00Z',
   deletedAt: null,
   description: 'Original description',
@@ -39,6 +42,7 @@ describe('task form conversion', () => {
   it('normalizes create fields and explicit null values', () => {
     expect(
       draftToCreateInput({
+        assigneeEmail: '',
         description: '   ',
         dueAtLocal: '',
         priority: 'high',
@@ -137,5 +141,39 @@ describe('task date helpers', () => {
     expect(isDueToday(dueTomorrow, now)).toBe(false);
     expect(isDueToday({ ...dueLaterToday, status: 'done' }, now)).toBe(false);
     expect(isDueToday({ ...task, dueAt: null }, now)).toBe(false);
+  });
+});
+
+describe('task assignee email', () => {
+  it('accepts simple valid emails and rejects malformed ones', () => {
+    expect(isValidEmail('person@example.io')).toBe(true);
+    expect(isValidEmail(' Person@Example.IO ')).toBe(true);
+    expect(isValidEmail('missing-at.example.io')).toBe(false);
+    expect(isValidEmail('a@b')).toBe(false);
+    expect(isValidEmail('   ')).toBe(false);
+  });
+
+  it('carries the assignee email into create payloads', () => {
+    const draft = taskToDraft(task);
+    expect(draft.assigneeEmail).toBe('');
+
+    expect(draftToCreateInput({ ...draft, assigneeEmail: '  mate@example.io ' })).toMatchObject({
+      assigneeEmail: 'mate@example.io',
+    });
+  });
+
+  it('sends the assignment only when it changes for updates', () => {
+    const assigned = { ...task, assigneeEmail: 'mate@example.io' };
+    const draft = taskToDraft(assigned);
+    expect(draft.assigneeEmail).toBe('mate@example.io');
+    expect(hasTaskChanges(draftToUpdateInput(assigned, draft))).toBe(false);
+
+    expect(draftToUpdateInput(assigned, { ...draft, assigneeEmail: 'other@example.io' })).toEqual({
+      assigneeEmail: 'other@example.io',
+    });
+
+    expect(draftToUpdateInput(assigned, { ...draft, assigneeEmail: '   ' })).toEqual({
+      assigneeEmail: '',
+    });
   });
 });

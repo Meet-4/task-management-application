@@ -11,6 +11,7 @@ import type {
 export type DueFilter = 'any' | 'overdue' | 'today' | 'week';
 
 export interface TaskDraft {
+  assigneeEmail: string;
   description: string;
   dueAtLocal: string;
   priority: TaskPriority;
@@ -18,6 +19,12 @@ export interface TaskDraft {
   recurrence: TaskRecurrence;
   status: TaskStatus;
   title: string;
+}
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function isValidEmail(value: string): boolean {
+  return EMAIL_PATTERN.test(value.trim());
 }
 
 export const statusLabel: Record<TaskStatus, string> = {
@@ -64,6 +71,7 @@ export function localDateTimeToIso(value: string): string | null {
 
 export function taskToDraft(task?: Task | null): TaskDraft {
   return {
+    assigneeEmail: task?.assigneeEmail ?? '',
     description: task?.description ?? '',
     dueAtLocal: toLocalDateTimeInput(task?.dueAt ?? null),
     priority: task?.priority ?? 'medium',
@@ -93,6 +101,7 @@ export function draftToCreateInput(draft: TaskDraft): TaskCreateInput {
     status: normalized.status,
     title: normalized.title,
     ...(draft.remindMe ? { remindMe: true } : {}),
+    ...(draft.assigneeEmail.trim() ? { assigneeEmail: draft.assigneeEmail.trim() } : {}),
   };
 }
 
@@ -121,6 +130,9 @@ export function draftToUpdateInput(task: Task, draft: TaskDraft): TaskUpdateInpu
 
   if (draft.dueAtLocal !== toLocalDateTimeInput(task.dueAt)) {
     update.dueAt = normalized.dueAt;
+  }
+  if (draft.assigneeEmail.trim() !== (task.assigneeEmail ?? '')) {
+    update.assigneeEmail = draft.assigneeEmail.trim();
   }
 
   return update;

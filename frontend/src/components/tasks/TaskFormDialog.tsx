@@ -6,6 +6,7 @@ import {
   draftToCreateInput,
   draftToUpdateInput,
   hasTaskChanges,
+  isValidEmail,
   type TaskDraft,
   taskToDraft,
 } from '../../tasks/taskUtils';
@@ -38,6 +39,7 @@ function SelectChevron() {
 export function TaskFormDialog({ onClose, onSave, task }: TaskFormDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
+  const assigneeRef = useRef<HTMLInputElement>(null);
   const [baseTask, setBaseTask] = useState<Task | null>(task ?? null);
   const [draft, setDraft] = useState<TaskDraft>(() => taskToDraft(task));
   const [saving, setSaving] = useState(false);
@@ -75,6 +77,13 @@ export function TaskFormDialog({ onClose, onSave, task }: TaskFormDialogProps) {
     if (!title) {
       setError('Title is required.');
       titleRef.current?.focus();
+      return;
+    }
+
+    const assigneeEmail = draft.assigneeEmail.trim();
+    if (assigneeEmail && !isValidEmail(assigneeEmail)) {
+      setError('Enter a valid email address for the assignee, or leave it blank.');
+      assigneeRef.current?.focus();
       return;
     }
 
@@ -315,6 +324,33 @@ export function TaskFormDialog({ onClose, onSave, task }: TaskFormDialogProps) {
                   Completing a recurring task schedules its next occurrence.
                 </p>
               </div>
+            </div>
+
+            <div>
+              <label
+                className="mb-2 block text-sm font-bold text-slate-800"
+                htmlFor="task-assignee-email"
+              >
+                Share with <span className="font-normal text-slate-500">(optional)</span>
+              </label>
+              <input
+                aria-describedby="task-assignee-email-help"
+                className="min-h-12 w-full rounded-xl border border-slate-300 px-4 py-3 text-base shadow-sm focus:border-indigo-600 focus:outline-none focus:ring-4 focus:ring-indigo-100"
+                id="task-assignee-email"
+                maxLength={320}
+                onChange={(event) =>
+                  setDraft((current) => ({ ...current, assigneeEmail: event.target.value }))
+                }
+                placeholder="teammate@example.com"
+                ref={assigneeRef}
+                type="email"
+                value={draft.assigneeEmail}
+              />
+              <p className="mt-2 text-sm leading-6 text-slate-500" id="task-assignee-email-help">
+                {editing
+                  ? 'Clear the email to stop sharing this task. Only you can change who it is shared with.'
+                  : 'They will get an email and can mark the task complete.'}
+              </p>
             </div>
 
             <div>

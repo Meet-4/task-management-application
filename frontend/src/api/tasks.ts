@@ -9,6 +9,8 @@ export type AuthenticatedRequest = <T>(path: string, init?: RequestInit) => Prom
 export interface Task {
   id: string;
   ownerId: string;
+  assigneeId: string | null;
+  assigneeEmail: string | null;
   title: string;
   description: string | null;
   status: TaskStatus;
@@ -70,6 +72,7 @@ export interface TaskCreateInput {
   recurrence?: TaskRecurrence;
   dueAt?: string | null;
   remindMe?: boolean;
+  assigneeEmail?: string | null;
 }
 
 export interface TaskUpdateInput {
@@ -80,6 +83,7 @@ export interface TaskUpdateInput {
   recurrence?: TaskRecurrence;
   dueAt?: string | null;
   remindMe?: boolean;
+  assigneeEmail?: string | null;
 }
 
 const taskStatuses = new Set<TaskStatus>(['done', 'in_progress', 'todo']);
@@ -102,6 +106,8 @@ function mapTask(value: unknown): Task {
     !isRecord(value) ||
     typeof value.id !== 'string' ||
     typeof value.owner_id !== 'string' ||
+    !isNullableString(value.assignee_id) ||
+    !isNullableString(value.assignee_email) ||
     typeof value.title !== 'string' ||
     !isNullableString(value.description) ||
     typeof value.status !== 'string' ||
@@ -125,6 +131,8 @@ function mapTask(value: unknown): Task {
   return {
     id: value.id,
     ownerId: value.owner_id,
+    assigneeId: value.assignee_id,
+    assigneeEmail: value.assignee_email,
     title: value.title,
     description: value.description,
     status: value.status as TaskStatus,
@@ -217,6 +225,7 @@ function taskPayload(input: TaskCreateInput | TaskUpdateInput): Record<string, u
   if (input.recurrence !== undefined) payload.recurrence = input.recurrence;
   if (input.dueAt !== undefined) payload.due_at = input.dueAt;
   if (input.remindMe !== undefined) payload.remind_me = input.remindMe;
+  if (input.assigneeEmail !== undefined) payload.assignee_email = input.assigneeEmail;
   return payload;
 }
 
@@ -236,12 +245,25 @@ export function taskQueryString(query: TaskQuery): string {
   return parameters.toString();
 }
 
+export function parseTaskSnapshot(value: unknown): Task {
+  return mapTask(value);
+}
+
 export async function listTasks(
   request: AuthenticatedRequest,
   query: TaskQuery = {},
 ): Promise<TaskList> {
   const queryString = taskQueryString(query);
   const response = await request<unknown>(queryString ? `/tasks?${queryString}` : '/tasks');
+  return mapTaskList(response);
+}
+
+export async function listSharedTasks(
+  request: AuthenticatedRequest,
+  query: TaskQuery = {},
+): Promise<TaskList> {
+  const queryString = taskQueryString(query);
+  const response = await request<unknown>(`/tasks/shared${queryString ? `?${queryString}` : ''}`);
   return mapTaskList(response);
 }
 

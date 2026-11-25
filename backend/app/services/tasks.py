@@ -11,12 +11,16 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
-from app.models import Tag, Task, TaskRecurrence, TaskStatus
+from app.models import Tag, Task, TaskRecurrence, TaskStatus, User
 from app.models.task_tag import task_tags
 from app.schemas.task import SortOrder, TaskCreate, TaskQuery, TaskSortBy, TaskUpdate
+from app.services import task_events
 
 RESTORE_WINDOW = timedelta(minutes=5)
 """How long after a soft delete the task can still be restored."""
+
+ASSIGNEE_WRITABLE_FIELDS = frozenset({"status"})
+"""Task fields a shared-task assignee may change; everything else is owner-only."""
 
 
 class TaskServiceError(Exception):
@@ -39,6 +43,14 @@ class TaskRestoreExpiredError(TaskServiceError):
     """Raised when a deleted task can no longer be restored."""
 
 
+class TaskAssigneeNotFoundError(TaskServiceError):
+    """Raised when an assignment targets an email without a registered user."""
+
+
+class TaskWriteForbiddenError(TaskServiceError):
+    """Raised when a shared-task assignee tries to change owner-only fields."""
+
+
 @dataclass(frozen=True, slots=True)
 class TaskPage:
     tasks: list[Task]
@@ -54,6 +66,7 @@ class TaskUpdateResult:
 
     task: Task
     next_task_id: UUID | None
+    new_assignee: User | None = None
 
 
 def next_occurrence(base: datetime, recurrence: TaskRecurrence) -> datetime:
@@ -112,8 +125,13 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _task_filters(owner_id: UUID, query: TaskQuery) -> tuple[list[Any], Any | None]:
-    filters: list[Any] = [Task.owner_id == owner_id, Task.deleted_at.is_(None)]
+def _task_filters(
+    visibility: Any,
+    query: TaskQuery,
+) -> tuple[list[Any], Any | None]:
+    """Build the filter list for one base visibility predicate."""
+
+    filters: list[Any] = [visibility, Task.deleted_at.is_(None)]
     search_rank: Any | None = None
     if query.status is not None:
         filters.append(Task.status == query.status)
@@ -125,12 +143,12 @@ def _task_filters(owner_id: UUID, query: TaskQuery) -> tuple[list[Any], Any | No
         filters.append(Task.due_at <= query.due_to)
     if query.tag_id is not None:
         # Semi-join through task_tags so pagination counts stay distinct. The
-        # join on tags keeps the filter owner-scoped: an unknown or foreign tag
-        # id matches no owned tag row, yielding an empty result, not an error.
+        # join on tags keeps the filter owner-scoped: a task matches only tags
+        # owned by whoever owns the task, so foreign tag ids match nothing.
         tagged_task_ids = (
             select(task_tags.c.task_id)
             .join(Tag, Tag.id == task_tags.c.tag_id)
-            .where(task_tags.c.tag_id == query.tag_id, Tag.owner_id == owner_id)
+            .where(task_tags.c.tag_id == query.tag_id, Tag.owner_id == Task.owner_id)
         )
         filters.append(Task.id.in_(tagged_task_ids))
     if query.search is not None:
@@ -159,6 +177,29 @@ def _sort_column(sort_by: TaskSortBy) -> InstrumentedAttribute[Any]:
     return columns[sort_by]
 
 
+async def resolve_assignee(session: AsyncSession, email: str) -> User:
+    """Return the registered, active user an assignment email refers to."""
+
+    assignee = await session.scalar(
+        select(User).where(User.email == email.strip().lower(), User.is_active.is_(True))
+    )
+    if assignee is None:
+        raise TaskAssigneeNotFoundError(email)
+    return assignee
+
+
+def validate_changes_for_actor(*, is_owner: bool, changed_fields: set[str]) -> None:
+    """Allow owners every field; assignees may only touch the status field."""
+
+    if is_owner:
+        return
+    illegal = changed_fields - ASSIGNEE_WRITABLE_FIELDS
+    if illegal:
+        raise TaskWriteForbiddenError(
+            "shared tasks can only be completed; other fields belong to the owner"
+        )
+
+
 async def create_task(
     session: AsyncSession,
     *,
@@ -167,8 +208,13 @@ async def create_task(
 ) -> Task:
     """Create a task owned by the authenticated user."""
 
+    assignee: User | None = None
+    if data.assignee_email is not None:
+        assignee = await resolve_assignee(session, data.assignee_email)
+
     task = Task(
         owner_id=owner_id,
+        assignee_id=assignee.id if assignee is not None else None,
         title=data.title,
         description=data.description,
         status=data.status,
@@ -187,18 +233,24 @@ async def create_task(
     return task
 
 
+def _visible_to(viewer_id: UUID) -> Any:
+    """Predicate matching tasks the viewer owns or that are shared with them."""
+
+    return or_(Task.owner_id == viewer_id, Task.assignee_id == viewer_id)
+
+
 async def get_task(
     session: AsyncSession,
     *,
-    owner_id: UUID,
+    viewer_id: UUID,
     task_id: UUID,
 ) -> Task:
-    """Return one owner-visible task without revealing other users' IDs."""
+    """Return one task visible to its requesting owner or assignee."""
 
     task = await session.scalar(
         select(Task).where(
             Task.id == task_id,
-            Task.owner_id == owner_id,
+            _visible_to(viewer_id),
             Task.deleted_at.is_(None),
         )
     )
@@ -215,7 +267,27 @@ async def list_tasks(
 ) -> TaskPage:
     """List one user's tasks with safe filtering, sorting, and pagination."""
 
-    filters, search_rank = _task_filters(owner_id, query)
+    return await _list_page(session, Task.owner_id == owner_id, query=query)
+
+
+async def list_shared_tasks(
+    session: AsyncSession,
+    *,
+    assignee_id: UUID,
+    query: TaskQuery,
+) -> TaskPage:
+    """List the tasks other users shared with the given assignee."""
+
+    return await _list_page(session, Task.assignee_id == assignee_id, query=query)
+
+
+async def _list_page(
+    session: AsyncSession,
+    visibility: Any,
+    *,
+    query: TaskQuery,
+) -> TaskPage:
+    filters, search_rank = _task_filters(visibility, query)
     total = int(await session.scalar(select(func.count()).select_from(Task).where(*filters)) or 0)
 
     sort_column = _sort_column(query.sort_by)
@@ -252,13 +324,21 @@ async def list_tasks(
 async def _raise_write_failure(
     session: AsyncSession,
     *,
-    owner_id: UUID,
+    viewer_id: UUID,
     task_id: UUID,
+    owner_scoped: bool = False,
 ) -> NoReturn:
+    """Distinguish "missing" from "version conflict" for one write attempt.
+
+    ``owner_scoped`` matches the delete/restore paths where only the owner may
+    act; otherwise the task is also visible to its assignee.
+    """
+
+    visibility = Task.owner_id == viewer_id if owner_scoped else _visible_to(viewer_id)
     current_version = await session.scalar(
         select(Task.version).where(
             Task.id == task_id,
-            Task.owner_id == owner_id,
+            visibility,
             Task.deleted_at.is_(None),
         )
     )
@@ -271,7 +351,7 @@ async def _raise_write_failure(
 async def update_task(
     session: AsyncSession,
     *,
-    owner_id: UUID,
+    actor_id: UUID,
     task_id: UUID,
     expected_version: int,
     data: TaskUpdate,
@@ -279,8 +359,10 @@ async def update_task(
 ) -> TaskUpdateResult:
     """Atomically update a task only when its client version is current.
 
-    Completing a recurring task also creates its fresh successor in the same
-    transaction, and the successor id is returned for the API response.
+    The owner may change every field, including assigning the task via
+    ``assignee_email``. An assignee may change only the status. Completing a
+    recurring task also creates its fresh successor in the same transaction,
+    and the successor id is returned for the API response.
     """
 
     changes = data.model_dump(exclude_unset=True)
@@ -290,18 +372,42 @@ async def update_task(
                 Task.status,
                 Task.recurrence,
                 Task.due_at,
+                Task.owner_id,
+                Task.assignee_id,
             ).where(
                 Task.id == task_id,
-                Task.owner_id == owner_id,
+                _visible_to(actor_id),
                 Task.version == expected_version,
             )
         )
     ).one_or_none()
+    if current_state is None:
+        await _raise_write_failure(session, viewer_id=actor_id, task_id=task_id)
+
+    is_owner = current_state.owner_id == actor_id
+    try:
+        validate_changes_for_actor(is_owner=is_owner, changed_fields=set(changes))
+    except TaskWriteForbiddenError:
+        await session.rollback()
+        raise
+
+    new_assignee: User | None = None
+    if "assignee_email" in changes:
+        requested = str(changes.pop("assignee_email") or "")
+        if not requested.strip():
+            # An empty assignment email clears the assignee.
+            changes["assignee_id"] = None
+        else:
+            assignee = await resolve_assignee(session, requested)
+            if assignee.id != current_state.assignee_id:
+                new_assignee = assignee
+            changes["assignee_id"] = assignee.id
+
     statement = (
         update(Task)
         .where(
             Task.id == task_id,
-            Task.owner_id == owner_id,
+            _visible_to(actor_id),
             Task.version == expected_version,
         )
         .values(**changes, version=Task.version + 1)
@@ -310,11 +416,9 @@ async def update_task(
     )
     next_task_id: UUID | None = None
     try:
-        if current_state is None:
-            await _raise_write_failure(session, owner_id=owner_id, task_id=task_id)
         task = (await session.scalars(statement)).one_or_none()
         if task is None:
-            await _raise_write_failure(session, owner_id=owner_id, task_id=task_id)
+            await _raise_write_failure(session, viewer_id=actor_id, task_id=task_id)
         if should_regenerate(
             previous_status=current_state.status,
             changes=changes,
@@ -335,7 +439,8 @@ async def update_task(
     except Exception:
         await session.rollback()
         raise
-    return TaskUpdateResult(task=task, next_task_id=next_task_id)
+    await task_events.publish_task_event(session, task, event_type="task.updated")
+    return TaskUpdateResult(task=task, next_task_id=next_task_id, new_assignee=new_assignee)
 
 
 async def delete_task(
@@ -364,13 +469,16 @@ async def delete_task(
     try:
         task = (await session.scalars(statement)).one_or_none()
         if task is None:
-            await _raise_write_failure(session, owner_id=owner_id, task_id=task_id)
+            await _raise_write_failure(
+                session, viewer_id=owner_id, task_id=task_id, owner_scoped=True
+            )
         await session.commit()
     except (TaskNotFoundError, TaskVersionConflictError):
         raise
     except Exception:
         await session.rollback()
         raise
+    await task_events.publish_task_event(session, task, event_type="task.deleted")
     return task
 
 
@@ -443,6 +551,7 @@ async def restore_task(
     except Exception:
         await session.rollback()
         raise
+    await task_events.publish_task_event(session, task, event_type="task.updated")
     return task
 
 

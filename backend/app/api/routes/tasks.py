@@ -1,15 +1,27 @@
 from __future__ import annotations
 
+import logging
 import re
 from datetime import UTC, datetime
 from typing import Annotated, cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    status,
+)
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies.auth import CurrentUser
 from app.db.session import get_db_session
+from app.models import Task, User
 from app.schemas.stats import TaskActivityDay, TaskStatsResponse
 from app.schemas.task import (
     DueTodayDigestResponse,
@@ -24,6 +36,8 @@ from app.schemas.task import (
 from app.services import stats as task_stats
 from app.services import tasks as task_service
 from app.services.email import DueTodayDigestTask, EmailDeliveryError, Mailer
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/tasks", tags=["Tasks"])
 
@@ -88,6 +102,88 @@ def _not_found() -> HTTPException:
     )
 
 
+def _forbidden_shared_write() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Shared tasks can only be completed; other fields belong to the owner",
+    )
+
+
+def _unknown_assignee() -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail="assignee_email must belong to a registered user",
+    )
+
+
+async def _assignee_email_map(
+    session: AsyncSession,
+    tasks: list[Task],
+) -> dict[UUID, str]:
+    assignee_ids = {task.assignee_id for task in tasks if task.assignee_id is not None}
+    if not assignee_ids:
+        return {}
+    rows = (
+        await session.execute(select(User.id, User.email).where(User.id.in_(assignee_ids)))
+    ).all()
+    return dict(rows)
+
+
+def _task_response(task: Task, emails: dict[UUID, str]) -> TaskResponse:
+    response = TaskResponse.model_validate(task)
+    if task.assignee_id is not None:
+        response.assignee_email = emails.get(task.assignee_id)
+    return response
+
+
+async def _task_responses(
+    session: AsyncSession,
+    tasks: list[Task],
+) -> list[TaskResponse]:
+    emails = await _assignee_email_map(session, tasks)
+    return [_task_response(task, emails) for task in tasks]
+
+
+def _notify_assignee(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    *,
+    recipient: str,
+    owner_display_name: str,
+    task: Task,
+) -> None:
+    mailer = cast(Mailer, request.app.state.mailer)
+    background_tasks.add_task(
+        _deliver_assignment_notice,
+        mailer=mailer,
+        recipient=recipient,
+        owner_display_name=owner_display_name,
+        task_id=str(task.id),
+        task_title=task.title,
+    )
+
+
+async def _deliver_assignment_notice(
+    *,
+    mailer: Mailer,
+    recipient: str,
+    owner_display_name: str,
+    task_id: str,
+    task_title: str,
+) -> None:
+    """Deliver the assignment email after the response, without failing it."""
+
+    try:
+        await mailer.send_task_assignment(
+            recipient=recipient,
+            owner_display_name=owner_display_name,
+            task_id=task_id,
+            task_title=task_title,
+        )
+    except Exception:  # pragma: no cover - delivery is best-effort
+        logger.warning("Task assignment email delivery failed")
+
+
 def _version_conflict(task_id: UUID, current_version: int) -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_412_PRECONDITION_FAILED,
@@ -108,14 +204,31 @@ def _version_conflict(task_id: UUID, current_version: int) -> HTTPException:
 )
 async def create_task(
     payload: TaskCreate,
+    request: Request,
     response: Response,
+    background_tasks: BackgroundTasks,
     current_user: CurrentUser,
     session: DatabaseSession,
 ) -> TaskResponse:
-    task = await task_service.create_task(session, owner_id=current_user.id, data=payload)
+    try:
+        task = await task_service.create_task(session, owner_id=current_user.id, data=payload)
+    except task_service.TaskAssigneeNotFoundError as exc:
+        raise _unknown_assignee() from exc
+
+    emails = await _assignee_email_map(session, [task])
+    if task.assignee_id is not None:
+        recipient = emails.get(task.assignee_id)
+        if recipient is not None:
+            _notify_assignee(
+                request,
+                background_tasks,
+                recipient=recipient,
+                owner_display_name=current_user.display_name,
+                task=task,
+            )
     response.headers["Location"] = f"/api/v1/tasks/{task.id}"
     _set_resource_headers(response, task_id=task.id, version=task.version)
-    return TaskResponse.model_validate(task)
+    return _task_response(task, emails)
 
 
 @router.get(
@@ -134,7 +247,39 @@ async def list_tasks(
     page = await task_service.list_tasks(session, owner_id=current_user.id, query=query)
     response.headers["Cache-Control"] = "private, no-store"
     return TaskListResponse(
-        items=[TaskResponse.model_validate(task) for task in page.tasks],
+        items=await _task_responses(session, page.tasks),
+        total=page.total,
+        page=page.page,
+        page_size=page.page_size,
+        pages=page.pages,
+    )
+
+
+@router.get(
+    "/shared",
+    response_model=TaskListResponse,
+    summary="List tasks shared with the user",
+    description=(
+        "Returns the tasks other users assigned to the authenticated user. "
+        "Items are read-only for the assignee except for status updates; use the "
+        "same filters, sorting, and pagination as the owned-task list."
+    ),
+    responses={401: {"description": "Authentication required"}},
+)
+async def list_shared_tasks(
+    response: Response,
+    current_user: CurrentUser,
+    session: DatabaseSession,
+    query: TaskFilters,
+) -> TaskListResponse:
+    page = await task_service.list_shared_tasks(
+        session,
+        assignee_id=current_user.id,
+        query=query,
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return TaskListResponse(
+        items=await _task_responses(session, page.tasks),
         total=page.total,
         page=page.page,
         page_size=page.page_size,
@@ -184,12 +329,13 @@ async def get_task(
     session: DatabaseSession,
 ) -> TaskResponse:
     try:
-        task = await task_service.get_task(session, owner_id=current_user.id, task_id=task_id)
+        task = await task_service.get_task(session, viewer_id=current_user.id, task_id=task_id)
     except task_service.TaskNotFoundError as exc:
         raise _not_found() from exc
 
     _set_resource_headers(response, task_id=task.id, version=task.version)
-    return TaskResponse.model_validate(task)
+    emails = await _assignee_email_map(session, [task])
+    return _task_response(task, emails)
 
 
 @router.patch(
@@ -198,13 +344,18 @@ async def get_task(
     summary="Update a task",
     description=(
         "Requires the strong ETag from the latest task representation in If-Match. "
-        "Completing a recurring task also creates its next instance and returns that id."
+        "Owners may set every field, including assignee_email to share the task with "
+        "another registered user (an empty string clears the assignment). Assignees "
+        "may only change status. Completing a recurring task also creates its next "
+        "instance and returns that id."
     ),
     responses={
         400: {"description": "Malformed If-Match header"},
         401: {"description": "Authentication required"},
+        403: {"description": "Assignee tried to change owner-only fields"},
         404: {"description": "Task not found"},
         412: {"description": "Task version is stale"},
+        422: {"description": "assignee_email is not a registered user"},
         428: {"description": "If-Match header is required"},
     },
     openapi_extra=_IF_MATCH_OPENAPI,
@@ -214,6 +365,7 @@ async def update_task(
     payload: TaskUpdate,
     request: Request,
     response: Response,
+    background_tasks: BackgroundTasks,
     current_user: CurrentUser,
     session: DatabaseSession,
 ) -> TaskUpdateResponse:
@@ -221,7 +373,7 @@ async def update_task(
     try:
         result = await task_service.update_task(
             session,
-            owner_id=current_user.id,
+            actor_id=current_user.id,
             task_id=task_id,
             expected_version=expected_version,
             data=payload,
@@ -230,11 +382,24 @@ async def update_task(
         raise _not_found() from exc
     except task_service.TaskVersionConflictError as exc:
         raise _version_conflict(task_id, exc.current_version) from exc
+    except task_service.TaskAssigneeNotFoundError as exc:
+        raise _unknown_assignee() from exc
+    except task_service.TaskWriteForbiddenError as exc:
+        raise _forbidden_shared_write() from exc
 
     task = result.task
+    if result.new_assignee is not None:
+        _notify_assignee(
+            request,
+            background_tasks,
+            recipient=result.new_assignee.email,
+            owner_display_name=current_user.display_name,
+            task=task,
+        )
     _set_resource_headers(response, task_id=task.id, version=task.version)
+    emails = await _assignee_email_map(session, [task])
     return TaskUpdateResponse(
-        **TaskResponse.model_validate(task).model_dump(mode="json"),
+        **_task_response(task, emails).model_dump(mode="json"),
         next_task_id=result.next_task_id,
     )
 
@@ -332,7 +497,8 @@ async def restore_task(
         raise _version_conflict(task_id, exc.current_version) from exc
 
     _set_resource_headers(response, task_id=task.id, version=task.version)
-    return TaskResponse.model_validate(task)
+    emails = await _assignee_email_map(session, [task])
+    return _task_response(task, emails)
 
 
 @router.delete(
@@ -375,4 +541,5 @@ async def delete_task(
         raise _version_conflict(task_id, exc.current_version) from exc
 
     _set_resource_headers(response, task_id=task.id, version=task.version)
-    return TaskResponse.model_validate(task)
+    emails = await _assignee_email_map(session, [task])
+    return _task_response(task, emails)

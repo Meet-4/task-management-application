@@ -13,9 +13,11 @@ interface TaskCardProps {
   busy: boolean;
   /** Marks the row the keyboard highlight (j/k) currently sits on. */
   highlighted?: boolean;
-  onDelete: (task: Task) => void;
-  onEdit: (task: Task) => void;
+  onDelete?: (task: Task) => void;
+  onEdit?: (task: Task) => void;
   onToggle: (task: Task) => void;
+  /** Hide the owner-only edit/delete buttons for shared (read-only) tasks. */
+  showActions?: boolean;
   task: Task;
   extras?: ReactNode;
 }
@@ -39,6 +41,7 @@ export function TaskCard({
   onDelete,
   onEdit,
   onToggle,
+  showActions = true,
   task,
 }: TaskCardProps) {
   const completed = task.status === 'done';
@@ -96,40 +99,44 @@ export function TaskCard({
             </div>
 
             <div className="flex shrink-0 items-center gap-1 sm:opacity-70 sm:transition sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-              <button
-                aria-label={`Edit ${task.title}`}
-                className="grid min-h-11 min-w-11 place-items-center rounded-xl text-slate-500 transition hover:bg-indigo-50 hover:text-indigo-700 focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:cursor-wait"
-                disabled={busy}
-                onClick={() => onEdit(task)}
-                type="button"
-              >
-                <svg aria-hidden="true" className="size-5" viewBox="0 0 24 24" fill="none">
-                  <path
-                    d="M13.5 6.5 17.5 10.5M5 19l3.8-.8L18.4 7.6a2.1 2.1 0 0 0-3-3L5.8 14.2 5 19Z"
-                    stroke="currentColor"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="1.8"
-                  />
-                </svg>
-              </button>
-              <button
-                aria-label={`Delete ${task.title}`}
-                className="grid min-h-11 min-w-11 place-items-center rounded-xl text-slate-500 transition hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-2 focus-visible:outline-rose-600 disabled:cursor-wait"
-                disabled={busy}
-                onClick={() => onDelete(task)}
-                type="button"
-              >
-                <svg aria-hidden="true" className="size-5" viewBox="0 0 24 24" fill="none">
-                  <path
-                    d="M4.5 7h15M9 7V4.5h6V7m-8 0 .7 12h8.6L17 7M10 10.5v5m4-5v5"
-                    stroke="currentColor"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="1.8"
-                  />
-                </svg>
-              </button>
+              {showActions && onEdit ? (
+                <button
+                  aria-label={`Edit ${task.title}`}
+                  className="grid min-h-11 min-w-11 place-items-center rounded-xl text-slate-500 transition hover:bg-indigo-50 hover:text-indigo-700 focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:cursor-wait"
+                  disabled={busy}
+                  onClick={() => onEdit(task)}
+                  type="button"
+                >
+                  <svg aria-hidden="true" className="size-5" viewBox="0 0 24 24" fill="none">
+                    <path
+                      d="M13.5 6.5 17.5 10.5M5 19l3.8-.8L18.4 7.6a2.1 2.1 0 0 0-3-3L5.8 14.2 5 19Z"
+                      stroke="currentColor"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="1.8"
+                    />
+                  </svg>
+                </button>
+              ) : null}
+              {showActions && onDelete ? (
+                <button
+                  aria-label={`Delete ${task.title}`}
+                  className="grid min-h-11 min-w-11 place-items-center rounded-xl text-slate-500 transition hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-2 focus-visible:outline-rose-600 disabled:cursor-wait"
+                  disabled={busy}
+                  onClick={() => onDelete(task)}
+                  type="button"
+                >
+                  <svg aria-hidden="true" className="size-5" viewBox="0 0 24 24" fill="none">
+                    <path
+                      d="M4.5 7h15M9 7V4.5h6V7m-8 0 .7 12h8.6L17 7M10 10.5v5m4-5v5"
+                      stroke="currentColor"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="1.8"
+                    />
+                  </svg>
+                </button>
+              ) : null}
             </div>
           </div>
 

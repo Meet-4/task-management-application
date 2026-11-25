@@ -24,6 +24,8 @@ vi.mock('../auth/AuthContext', () => ({
 const NOW = new Date('2026-11-08T12:00:00');
 
 const wireTask = (overrides: Record<string, unknown> = {}) => ({
+  assignee_email: null,
+  assignee_id: null,
   created_at: '2026-11-01T09:00:00Z',
   deleted_at: null,
   description: null,

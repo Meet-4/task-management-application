@@ -29,6 +29,8 @@ const task = (overrides: Partial<Task> = {}): Task => ({
   version: 1,
   createdAt: '2026-11-18T09:00:00Z',
   updatedAt: '2026-11-18T10:00:00Z',
+  assigneeEmail: null,
+  assigneeId: null,
   etag: '"task-1-v1"',
   ...overrides,
 });

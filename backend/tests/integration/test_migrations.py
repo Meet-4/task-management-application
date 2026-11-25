@@ -31,6 +31,7 @@ class SchemaSnapshot(TypedDict):
     task_search_generation: str | None
     task_search_index_definition: str | None
     task_owner_delete_rule: str | None
+    task_assignee_delete_rule: str | None
     session_user_delete_rule: str | None
     reset_user_delete_rule: str | None
 
@@ -129,6 +130,11 @@ def _inspect_schema(connection: Connection) -> SchemaSnapshot:
         for foreign_key in inspector.get_foreign_keys("tasks")
         if foreign_key["constrained_columns"] == ["owner_id"]
     )
+    task_assignee_fk = next(
+        foreign_key
+        for foreign_key in inspector.get_foreign_keys("tasks")
+        if foreign_key["constrained_columns"] == ["assignee_id"]
+    )
     session_user_fk = next(
         foreign_key
         for foreign_key in inspector.get_foreign_keys("auth_sessions")
@@ -149,6 +155,7 @@ def _inspect_schema(connection: Connection) -> SchemaSnapshot:
         "task_search_generation": task_search_generation,
         "task_search_index_definition": task_search_index_definition,
         "task_owner_delete_rule": task_owner_fk["options"].get("ondelete"),
+        "task_assignee_delete_rule": task_assignee_fk["options"].get("ondelete"),
         "session_user_delete_rule": session_user_fk["options"].get("ondelete"),
         "reset_user_delete_rule": reset_user_fk["options"].get("ondelete"),
     }
@@ -345,6 +352,7 @@ def test_initial_migration_round_trip(monkeypatch: pytest.MonkeyPatch) -> None:
         assert any(columns[:2] == ("owner_id", "status") for columns in snapshot["task_indexes"])
         assert ("owner_id", "due_at") in snapshot["task_indexes"]
         assert ("owner_id", "updated_at") in snapshot["task_indexes"]
+        assert ("assignee_id", "updated_at") in snapshot["task_indexes"]
         assert ("search_vector",) in snapshot["task_indexes"]
         assert snapshot["task_search_generation"] is not None
         assert snapshot["task_search_generation"].startswith("ALWAYS:")
@@ -352,6 +360,7 @@ def test_initial_migration_round_trip(monkeypatch: pytest.MonkeyPatch) -> None:
         assert snapshot["task_search_index_definition"] is not None
         assert "USING gin (search_vector)" in snapshot["task_search_index_definition"]
         assert snapshot["task_owner_delete_rule"] == "CASCADE"
+        assert snapshot["task_assignee_delete_rule"] == "SET NULL"
         assert snapshot["session_user_delete_rule"] == "CASCADE"
         assert snapshot["reset_user_delete_rule"] == "CASCADE"
 

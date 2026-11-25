@@ -31,6 +31,8 @@ type AuthStatus = 'authenticated' | 'anonymous' | 'error' | 'loading';
 interface AuthContextValue {
   authNotice: string | null;
   changePassword: (input: ChangePasswordInput) => Promise<void>;
+  /** Resolve the current access token, refreshing the session if needed. */
+  getAccessToken: () => Promise<string | null>;
   login: (input: LoginInput) => Promise<void>;
   logout: () => Promise<void>;
   logoutAllDevices: () => Promise<void>;
@@ -62,6 +64,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(nextSession);
     setStatus(nextSession ? 'authenticated' : 'anonymous');
   }, []);
+
+  const getAccessToken = useCallback(async (): Promise<string | null> => {
+    let accessToken = tokenRef.current;
+    if (!accessToken) {
+      const restored = await refreshSession();
+      if (!restored) {
+        return null;
+      }
+      applySession(restored);
+      accessToken = restored.accessToken;
+    }
+    return accessToken;
+  }, [applySession]);
 
   const replaceSession = useCallback(
     (nextSession: AuthSession | null) => {
@@ -237,6 +252,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       authNotice,
       changePassword,
+      getAccessToken,
       login,
       logout,
       logoutAllDevices,
@@ -250,6 +266,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [
       authNotice,
       changePassword,
+      getAccessToken,
       login,
       logout,
       logoutAllDevices,

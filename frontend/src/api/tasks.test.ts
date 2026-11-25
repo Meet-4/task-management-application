@@ -4,13 +4,17 @@ import {
   deleteTask,
   getTask,
   getTaskStats,
+  listSharedTasks,
   listTasks,
+  parseTaskSnapshot,
   restoreTask,
   taskQueryString,
   updateTask,
 } from './tasks';
 
 const wireTask = {
+  assignee_email: 'assignee@example.com',
+  assignee_id: '2f1c46f8-52ea-4a0e-8f6d-38e94db1c12c',
   id: 'c700475d-8f0a-4f06-b7de-bb1754c131f7',
   owner_id: 'd628a701-dc00-465f-b81a-cea73cf40a40',
   title: 'Prepare release',
@@ -98,6 +102,8 @@ describe('Task API adapter', () => {
         {
           id: wireTask.id,
           ownerId: wireTask.owner_id,
+          assigneeId: wireTask.assignee_id,
+          assigneeEmail: wireTask.assignee_email,
           title: wireTask.title,
           description: null,
           status: 'todo',
@@ -155,6 +161,57 @@ describe('Task API adapter', () => {
       }),
       method: 'POST',
     });
+  });
+
+  it('maps assignee fields on every task representation', async () => {
+    const request = requestMock();
+    request.mockResolvedValueOnce(wireTask);
+
+    await expect(getTask(request, wireTask.id)).resolves.toMatchObject({
+      assigneeId: wireTask.assignee_id,
+      assigneeEmail: wireTask.assignee_email,
+    });
+  });
+
+  it('rejects task representations without assignee fields', () => {
+    const incomplete = { ...wireTask, assignee_id: undefined };
+    expect(() => parseTaskSnapshot(incomplete)).toThrow('invalid task representation');
+    expect(parseTaskSnapshot(wireTask).assigneeEmail).toBe('assignee@example.com');
+  });
+
+  it('requests the shared-task listing with the same query contract', async () => {
+    const request = requestMock();
+    request.mockResolvedValueOnce({
+      items: [wireTask],
+      total: 1,
+      page: 1,
+      page_size: 20,
+      pages: 1,
+    });
+
+    await expect(listSharedTasks(request, { status: 'todo', page: 1 })).resolves.toMatchObject({
+      items: [expect.objectContaining({ id: wireTask.id, assigneeEmail: wireTask.assignee_email })],
+      total: 1,
+    });
+    expect(request).toHaveBeenCalledWith('/tasks/shared?status=todo&page=1');
+  });
+
+  it('includes the assignee email in create and update payloads', async () => {
+    const request = requestMock();
+    request.mockResolvedValueOnce(wireTask);
+
+    await createTask(request, { title: 'Prepare release', assigneeEmail: 'a@x.io' });
+    expect(request).toHaveBeenCalledWith('/tasks', {
+      body: JSON.stringify({ title: 'Prepare release', assignee_email: 'a@x.io' }),
+      method: 'POST',
+    });
+
+    request.mockResolvedValueOnce({ ...wireTask, next_task_id: null });
+    await updateTask(request, wireTask.id, wireTask.etag, { assigneeEmail: '' });
+    expect(request).toHaveBeenCalledWith(
+      `/tasks/${wireTask.id}`,
+      expect.objectContaining({ body: JSON.stringify({ assignee_email: '' }) }),
+    );
   });
 
   it('sends an exact If-Match validator for partial updates', async () => {

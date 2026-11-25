@@ -83,6 +83,17 @@ class CapturingDigestMailer:
             )
         )
 
+    async def send_task_assignment(
+        self,
+        *,
+        recipient: str,
+        owner_display_name: str,
+        task_id: str,
+        task_title: str,
+    ) -> None:
+        """Unused by digest tests; satisfies the Mailer protocol."""
+
+
 
 async def _backdate_deletion(database_url: str, task_id: UUID, *, minutes: int) -> None:
     engine = create_async_engine(database_url)

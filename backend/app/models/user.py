@@ -65,6 +65,7 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     tasks: Mapped[list[Task]] = relationship(
         back_populates="owner",
         cascade="all, delete-orphan",
+        foreign_keys="Task.owner_id",
         passive_deletes=True,
         lazy="raise",
     )
@@ -83,6 +84,12 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     tags: Mapped[list[Tag]] = relationship(
         back_populates="owner",
         cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy="raise",
+    )
+    assigned_tasks: Mapped[list[Task]] = relationship(
+        back_populates="assignee",
+        foreign_keys="Task.assignee_id",
         passive_deletes=True,
         lazy="raise",
     )

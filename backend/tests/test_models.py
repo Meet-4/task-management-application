@@ -115,6 +115,10 @@ def test_task_ownership_enums_and_versioning_are_configured() -> None:
 
     assert owner_fk.target_fullname == "users.id"
     assert owner_fk.ondelete == "CASCADE"
+    assignee_fk = next(iter(Task.__table__.c.assignee_id.foreign_keys))
+    assert assignee_fk.target_fullname == "users.id"
+    assert assignee_fk.ondelete == "SET NULL"
+    assert Task.__table__.c.assignee_id.nullable is True
     assert isinstance(status_type, Enum)
     assert status_type.name == "task_status"
     assert status_type.enums == [status.value for status in TaskStatus]
@@ -136,8 +140,13 @@ def test_task_query_indexes_are_owner_scoped() -> None:
     assert any(columns[:2] == ("owner_id", "status") for columns in indexes.values())
     assert ("owner_id", "due_at") in indexes.values()
     assert ("owner_id", "updated_at") in indexes.values()
+    assert ("assignee_id", "updated_at") in indexes.values()
     due_index = next(index for index in task_table.indexes if index.name == "ix_tasks_owner_due_at")
     assert due_index.dialect_options["postgresql"]["where"] is not None
+    assignee_index = next(
+        index for index in task_table.indexes if index.name == "ix_tasks_assignee_updated_at"
+    )
+    assert assignee_index.dialect_options["postgresql"]["where"] is not None
 
 
 def test_task_search_vector_is_stored_and_gin_indexed() -> None:
@@ -237,10 +246,12 @@ def test_password_reset_tokens_store_only_digests_and_expiry_state() -> None:
 
 def test_relationships_prevent_implicit_async_lazy_loading() -> None:
     assert User.tasks.property.lazy == "raise"
+    assert User.assigned_tasks.property.lazy == "raise"
     assert User.auth_sessions.property.lazy == "raise"
     assert User.password_reset_tokens.property.lazy == "raise"
     assert User.tags.property.lazy == "raise"
     assert Task.owner.property.lazy == "raise"
+    assert Task.assignee.property.lazy == "raise"
     assert Task.subtasks.property.lazy == "raise"
     assert Task.tags.property.lazy == "raise"
     assert Subtask.task.property.lazy == "raise"

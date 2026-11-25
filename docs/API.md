@@ -113,10 +113,11 @@ user's rows.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `POST` | `/api/v1/tasks` | Create a task. |
+| `POST` | `/api/v1/tasks` | Create a task, optionally assigned to another user. |
 | `GET` | `/api/v1/tasks` | List, filter, sort, and paginate tasks. |
+| `GET` | `/api/v1/tasks/shared` | List the tasks other users assigned to the caller. |
 | `GET` | `/api/v1/tasks/stats` | Read the authenticated user's task statistics. |
-| `GET` | `/api/v1/tasks/{task_id}` | Read one task. |
+| `GET` | `/api/v1/tasks/{task_id}` | Read one owned or shared task. |
 | `PATCH` | `/api/v1/tasks/{task_id}` | Partially update a task at a known version. |
 | `DELETE` | `/api/v1/tasks/{task_id}` | Delete a task at a known version. |
 
@@ -147,6 +148,8 @@ tag:
 {
   "id": "c700475d-8f0a-4f06-b7de-bb1754c131f7",
   "owner_id": "d628a701-dc00-465f-b81a-cea73cf40a40",
+  "assignee_id": "2f1c46f8-52ea-4a0e-8f6d-38e94db1c12c",
+  "assignee_email": "assignee@example.com",
   "title": "Prepare release",
   "description": "Verify the deployment checklist",
   "status": "todo",
@@ -267,8 +270,80 @@ update.
 - Missing `If-Match` returns `428 Precondition Required`.
 - Malformed or wrong-resource `If-Match` returns `400 Bad Request`.
 - A stale version returns `412 Precondition Failed` with the current `ETag` header.
-- Missing tasks and task IDs owned by another user both return `404 Not Found`.
-- A successful delete returns `204 No Content`.
+- Missing tasks, task IDs owned by another user, and tasks not shared with the caller all
+  return `404 Not Found`.
+- A successful delete returns `200 OK` with the deleted representation and its new `ETag`.
+
+### Task sharing
+
+Create and update requests accept `assignee_email` to share a task with exactly one other
+registered user. Only the task owner may set it. Assigning or clearing the assignment is an
+edit like any other: it must pass the same `If-Match` precondition and it bumps `version` by
+one. On assignment the server sends the assignee a notification email through the transactional
+mailer; email delivery happens after the HTTP response and never fails the request.
+
+```json
+{ "assignee_email": "assignee@example.com" }
+```
+
+- The email is trimmed and must resolve to a registered, active user; unknown addresses are
+  rejected with `422 Unprocessable Content` and do not reveal whether an account exists.
+- An empty string or `null` clears the assignment. Leaving the field out entirely keeps it.
+- Responses expose `assignee_id` and `assignee_email` (`null` when unassigned). Deleting the
+  assignee's account clears `assignee_id` (ON DELETE SET NULL) and leaves the owner's task
+  intact.
+
+Shared visibility rules:
+
+- The assignee can `GET /api/v1/tasks/{task_id}` and receives the full representation with
+  its `ETag`, but never sees the owner's other tasks.
+- `GET /api/v1/tasks/shared` lists the tasks assigned to the caller using the same filters,
+  sorting, and pagination as the owned-task listing. It never returns the caller's own tasks.
+- The assignee may `PATCH` only the `status` field (completing a shared task); any other
+  field, including `assignee_email`, returns `403 Forbidden`.
+- `DELETE`, restore, subtask, and tag operations stay owner-scoped: the assignee receives
+  `404 Not Found` for all of them.
+- Version conflicts (`412`) apply to assignee writes exactly as to owner writes, so shared
+  completion is safe under concurrent edits.
+
+## Live task updates
+
+`GET /api/v1/ws/tasks` upgrades to an authenticated WebSocket channel. Browsers cannot set
+headers on a WebSocket handshake, so the access token is passed as a query parameter:
+
+```text
+GET /api/v1/ws/tasks?token=<access token>
+```
+
+The token is validated exactly like a bearer header: expired, revoked, or malformed tokens
+receive one JSON error frame and the socket closes with code `1008`. After connecting the
+client sends JSON control messages:
+
+```json
+{ "type": "subscribe", "task_ids": ["c700475d-8f0a-4f06-b7de-bb1754c131f7"] }
+{ "type": "unsubscribe", "task_ids": ["c700475d-8f0a-4f06-b7de-bb1754c131f7"] }
+```
+
+Only task ids the connection's user owns or is assigned to are accepted; every other id is
+listed in the reply's `rejected` array without revealing anything about the task. The server
+acknowledges with `{"type": "subscribed", "task_ids": [...], "rejected": [...]}` (and an
+`unsubscribed` echo). `{"type": "ping"}` answers with `{"type": "pong"}`.
+
+Whenever a subscribed task is updated, restored, or deleted through the service layer, the
+server pushes one JSON frame with the new snapshot and version:
+
+```json
+{
+  "type": "task.updated",
+  "task_id": "c700475d-8f0a-4f06-b7de-bb1754c131f7",
+  "version": 2,
+  "task": { "id": "c700475d-8f0a-4f06-b7de-bb1754c131f7", "status": "done", "...": "..." }
+}
+```
+
+`type` is `task.updated` for updates and restores, `task.deleted` after a soft delete. The
+`task` object is the same representation the REST endpoints return. Frame fan-out is
+per-process (see docs/OPERATIONS.md); clients should still refresh on reconnect.
 
 ## Subtask endpoints
 
