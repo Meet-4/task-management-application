@@ -4,7 +4,13 @@ import { BrowserRouter } from 'react-router-dom';
 
 import { App } from './App';
 import { AuthProvider } from './auth/AuthContext';
+import { useServiceWorker } from './pwa/useServiceWorker';
 import './styles/index.css';
+
+function ServiceWorkerRegistrar() {
+  useServiceWorker();
+  return null;
+}
 
 const rootElement = document.getElementById('root');
 
@@ -16,6 +22,7 @@ createRoot(rootElement).render(
   <StrictMode>
     <BrowserRouter>
       <AuthProvider>
+        <ServiceWorkerRegistrar />
         <App />
       </AuthProvider>
     </BrowserRouter>

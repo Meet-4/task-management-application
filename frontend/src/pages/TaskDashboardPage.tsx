@@ -18,6 +18,7 @@ import { Brand } from '../components/Brand';
 import { CommandPalette } from '../components/CommandPalette';
 import { InlineAlert } from '../components/InlineAlert';
 import { InlineNotice } from '../components/InlineNotice';
+import { OnlineStatusBanner } from '../components/OnlineStatusBanner';
 import { ShortcutsHelpDialog } from '../components/ShortcutsHelpDialog';
 import { DeleteTaskDialog } from '../components/tasks/DeleteTaskDialog';
 import { TaskBoard } from '../components/tasks/TaskBoard';
@@ -340,6 +341,7 @@ export function TaskDashboardPage() {
       <p className="sr-only" aria-live="polite" aria-atomic="true">
         {announcement}
       </p>
+      <OnlineStatusBanner onReconnect={taskList.reload} />
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
           <Brand />
