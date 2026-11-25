@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
-from uuid import uuid4
+from typing import cast
+from uuid import UUID, uuid4
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import TaskPriority, TaskRecurrence, TaskStatus
+from app.models import Task, TaskPriority, TaskRecurrence, TaskStatus
 from app.schemas.task import TaskCreate, TaskUpdate
 from app.services import tasks as task_service
 from app.services.email import build_task_assignment_notification
@@ -97,13 +99,20 @@ class TestAssignmentEmail:
         assert "- Review the launch checklist" in body
 
 
-def _event(task_id, version=2):
+def _event(task_id: UUID, version: int = 2) -> TaskEvent:
     return TaskEvent(
         type="task.updated",
         task_id=task_id,
         version=version,
         task={"id": str(task_id), "version": version},
     )
+
+
+def _next_event(queue: asyncio.Queue[TaskEvent | None]) -> TaskEvent:
+    """Pop one published event, failing loudly if the queue is empty or closed."""
+    event = queue.get_nowait()
+    assert event is not None
+    return event
 
 
 class TestTaskEventBroker:
@@ -117,11 +126,11 @@ class TestTaskEventBroker:
         await broker.publish(_event(task_one))
         await broker.publish(_event(task_two))
 
-        assert first.queue.get_nowait().task_id == task_one
+        assert _next_event(first.queue).task_id == task_one
         with pytest.raises(asyncio.QueueEmpty):
             first.queue.get_nowait()
-        assert both.queue.get_nowait().task_id == task_one
-        assert both.queue.get_nowait().task_id == task_two
+        assert _next_event(both.queue).task_id == task_one
+        assert _next_event(both.queue).task_id == task_two
 
     async def test_detach_and_unsubscribe_stop_delivery(self) -> None:
         broker = TaskEventBroker()
@@ -153,12 +162,12 @@ class TestTaskEventBroker:
         assert broker.subscriber_count(task_two) == 1
 
         await broker.publish(_event(task_two))
-        assert subscription.queue.get_nowait().task_id == task_two
+        assert _next_event(subscription.queue).task_id == task_two
 
 
 class TestTaskSnapshots:
-    def _task(self, *, assignee_id=None):
-        return task_service.Task(
+    def _task(self, *, assignee_id: UUID | None = None) -> Task:
+        return Task(
             id=uuid4(),
             owner_id=uuid4(),
             assignee_id=assignee_id,
@@ -188,8 +197,9 @@ class TestTaskSnapshots:
         real_broker = task_events_broker_swap(broker)
         try:
             subscription = broker.subscribe([task.id])
-            await publish_task_event(FakeSession(), task, event_type="task.deleted")
-            event = subscription.queue.get_nowait()
+            session = cast(AsyncSession, FakeSession())
+            await publish_task_event(session, task, event_type="task.deleted")
+            event = _next_event(subscription.queue)
             assert event.type == "task.deleted"
             assert event.task_id == task.id
             assert event.task["title"] == "Shared work"
@@ -198,16 +208,23 @@ class TestTaskSnapshots:
             real_broker.restore()
 
 
-def task_events_broker_swap(broker: TaskEventBroker):
+def task_events_broker_swap(broker: TaskEventBroker) -> BrokerSwapRestore:
     """Swap the process-wide broker and return a restore handle for tests."""
 
     from app.services import task_events
 
     original = task_events.broker
-
-    class _Restore:
-        def restore(self) -> None:
-            task_events.broker = original
-
     task_events.broker = broker
-    return _Restore()
+    return BrokerSwapRestore(original)
+
+
+class BrokerSwapRestore:
+    """Puts the original process-wide broker back on ``restore()``."""
+
+    def __init__(self, original: TaskEventBroker) -> None:
+        self._original = original
+
+    def restore(self) -> None:
+        from app.services import task_events
+
+        task_events.broker = self._original

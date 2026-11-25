@@ -173,7 +173,7 @@ async def _handle_control_message(
     """Apply one client control message; return False to end the channel."""
 
     try:
-        message = cast(dict[str, Any], json.loads(text))
+        message: object = json.loads(text)
     except ValueError:
         await websocket.send_json({"type": "error", "detail": "messages must be JSON"})
         return True
