@@ -87,9 +87,10 @@ export function useTaskChannel(
   }, []);
 
   useEffect(() => {
-    const Socket = (
-      typeof window !== 'undefined' ? (window as { WebSocket?: WebSocketConstructor }).WebSocket : undefined
-    );
+    const Socket =
+      typeof window !== 'undefined'
+        ? (window as { WebSocket?: WebSocketConstructor }).WebSocket
+        : undefined;
     if (!Socket || !taskId) {
       disposeSocket();
       setStatus('closed');

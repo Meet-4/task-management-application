@@ -168,9 +168,9 @@ describe('task assignee email', () => {
     expect(draft.assigneeEmail).toBe('mate@example.io');
     expect(hasTaskChanges(draftToUpdateInput(assigned, draft))).toBe(false);
 
-    expect(
-      draftToUpdateInput(assigned, { ...draft, assigneeEmail: 'other@example.io' }),
-    ).toEqual({ assigneeEmail: 'other@example.io' });
+    expect(draftToUpdateInput(assigned, { ...draft, assigneeEmail: 'other@example.io' })).toEqual({
+      assigneeEmail: 'other@example.io',
+    });
 
     expect(draftToUpdateInput(assigned, { ...draft, assigneeEmail: '   ' })).toEqual({
       assigneeEmail: '',

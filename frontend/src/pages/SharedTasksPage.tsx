@@ -65,9 +65,7 @@ export function SharedTasksPage() {
       );
     } catch (caught) {
       if (caught instanceof ApiError && (caught.status === 412 || caught.status === 404)) {
-        setTasks((current) =>
-          current ? current.filter((item) => item.id !== task.id) : current,
-        );
+        setTasks((current) => (current ? current.filter((item) => item.id !== task.id) : current));
         setAnnouncement(
           caught.status === 404
             ? `${task.title} is no longer shared with you.`
@@ -110,8 +108,8 @@ export function SharedTasksPage() {
       <main className="mx-auto max-w-7xl px-5 py-8 sm:px-8 sm:py-10">
         <h1 className="text-3xl font-bold tracking-tight text-slate-950">Shared with you</h1>
         <p className="mt-2 max-w-2xl text-base leading-7 text-slate-600">
-          Tasks other people assigned to you. You can mark them complete; everything else belongs
-          to the task owner.
+          Tasks other people assigned to you. You can mark them complete; everything else belongs to
+          the task owner.
         </p>
 
         {error ? (

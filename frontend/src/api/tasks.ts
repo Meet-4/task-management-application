@@ -263,9 +263,7 @@ export async function listSharedTasks(
   query: TaskQuery = {},
 ): Promise<TaskList> {
   const queryString = taskQueryString(query);
-  const response = await request<unknown>(
-    `/tasks/shared${queryString ? `?${queryString}` : ''}`,
-  );
+  const response = await request<unknown>(`/tasks/shared${queryString ? `?${queryString}` : ''}`);
   return mapTaskList(response);
 }
 

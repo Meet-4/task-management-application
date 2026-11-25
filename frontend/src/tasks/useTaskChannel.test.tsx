@@ -12,9 +12,7 @@ class MockWebSocket {
   closed = false;
   closeCode: number | null = null;
 
-  constructor(
-    public url: string,
-  ) {
+  constructor(public url: string) {
     MockWebSocket.instances.push(this);
   }
 

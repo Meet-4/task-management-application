@@ -86,9 +86,7 @@ describe('SharedTasksPage', () => {
 
     renderSharedPage();
 
-    expect(
-      await screen.findByText(/Nothing has been shared with you yet/i),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/Nothing has been shared with you yet/i)).toBeInTheDocument();
   });
 
   it('hides edit and delete buttons but allows completing the shared task', async () => {
@@ -100,7 +98,9 @@ describe('SharedTasksPage', () => {
 
     renderSharedPage();
 
-    const toggle = await screen.findByRole('button', { name: 'Mark Review the launch checklist complete' });
+    const toggle = await screen.findByRole('button', {
+      name: 'Mark Review the launch checklist complete',
+    });
     expect(screen.queryByRole('button', { name: 'Edit Review the launch checklist' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Delete Review the launch checklist' })).toBeNull();
 
@@ -116,7 +116,9 @@ describe('SharedTasksPage', () => {
         }),
       );
     });
-    expect(await screen.findByRole('button', { name: 'Mark Review the launch checklist not complete' }));
+    expect(
+      await screen.findByRole('button', { name: 'Mark Review the launch checklist not complete' }),
+    );
   });
 
   it('drops a shared task that was removed and reloads the list', async () => {
@@ -127,7 +129,9 @@ describe('SharedTasksPage', () => {
 
     renderSharedPage();
 
-    const toggle = await screen.findByRole('button', { name: 'Mark Review the launch checklist complete' });
+    const toggle = await screen.findByRole('button', {
+      name: 'Mark Review the launch checklist complete',
+    });
     await user.click(toggle);
 
     await waitFor(() => {
