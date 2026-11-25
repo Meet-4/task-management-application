@@ -171,6 +171,24 @@ Rotate the JWT secret only for a suspected secret compromise; rotation invalidat
 sessions. Rotate the database password through the secret manager and database together, then
 restart the API.
 
+## Live updates channel
+
+The API exposes an authenticated WebSocket endpoint at `/api/v1/ws/tasks` for live task
+refreshes (see docs/API.md for the protocol). Two operational properties matter:
+
+- **Fan-out is per-process.** Updates are published by an in-process broker right after the
+  task service commits; there is no Redis, message queue, or cross-replica delivery. With
+  more than one API replica, a socket only receives the events published by the replica it
+  is connected to. Clients reconnect and refresh on reconnect, so correctness is preserved,
+  but for seamless multi-replica live updates add a shared pub/sub backend before scaling out.
+- **The access token travels as a query parameter** (`?token=...`) because browsers cannot
+  set headers on a WebSocket handshake. Tokens are short-lived (15 minutes) and rejected
+  once the session is revoked or expired. Treat reverse-proxy and load-balancer access
+  logs as sensitive, or scrub the `token` query parameter at the edge.
+
+Both are documented for the single-process deployment this profile targets; no action is
+required while the API runs as one replica.
+
 ## Scaling boundaries
 
 This Compose profile is deliberately a single-host baseline. Before horizontal scaling:
@@ -181,3 +199,5 @@ This Compose profile is deliberately a single-host baseline. Before horizontal s
 - Use centralized secret injection and automated certificate management.
 - Serialize schema migrations as a dedicated release job.
 - Add distributed tracing and metrics appropriate to the target platform.
+- Replace the in-process WebSocket broker with a shared pub/sub backend so live task
+  updates reach sockets on every replica.
